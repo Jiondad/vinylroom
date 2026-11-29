@@ -1,3 +1,4 @@
+import {mountMasterIdentity} from './artist-master-identity.js';
 import {mountTagEditor} from './tag-editor-host.js?v=20261127-rename-fullwidth-v2';
 import {aiOperationStatus,renderAiOperationStatus,renderAutofillProgress,renderUnifiedClassification} from './ai-operation-status.js';
 import {attachReviewToAdminPanel} from './admin-ai-review-panel.js';
@@ -44,6 +45,7 @@ export function closeAdminCenter(){dismissCurrent?.();}
 export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndexing,openPlaybackDiagnostics,api,letters=[],toast=()=>{},initialTagAlbum=null}={}){
  if(!canManage?.())throw Error('승인된 관리자만 이용할 수 있습니다.');
  dismissCurrent?.();
+ let identityPanel=null;
  const page=document.createElement('section');page.id='vinyl-admin-center';page.className='vinyl-admin-page';if(initialTagAlbum?.id)page.classList.add('vr-tag-editor-from-album');
  page.setAttribute('aria-label','Vinyl Room Admin');
  page.innerHTML=`<div class="vr-admin-inner"><header class="vr-admin-header"><div class="vr-admin-heading"><button type="button" data-close aria-label="관리자센터 닫고 이전 화면으로 돌아가기">← 돌아가기</button><div><p>VINYL ROOM / ADMIN</p><h1>Admin</h1></div></div></header>
@@ -54,7 +56,9 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
   <button type="button" data-tab="indexing" aria-current="false"><strong>색인 관리</strong><small>수동 색인 · 실행 이력</small></button>
   <button type="button" data-tab="catalog" aria-current="false"><strong>앨범 통계 관리</strong><small>소장 현황 · 변화 추이</small></button>
   <button type="button" data-tab="tag-editor" aria-current="false"><strong>Tag Editor</strong><small>NAS 태그 조회 · 변환 미리보기</small></button>
+  <button type="button" data-tab="master-identity" aria-current="false"><strong>신원 연결</strong><small>미확정 아티스트 확인</small></button>
  </nav>
+ <section data-pane="master-identity" hidden><div data-master-identity></div></section>
  <p class="vr-admin-status" role="status" aria-live="polite"></p>
  <section data-pane="tag-editor" hidden><div data-tag-editor></div></section>
  <section data-pane="members">
@@ -158,14 +162,17 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
  let tagEditor=null;
  let closed=false,version=0,accountRevision=0,disposeProposals=null,disposePilotReport=null,summaryRequest=null,summaryTimer=null,summarySeen=false,summaryLive=false,operationsPanel=null,indexingPanelInstance=null,indexingRequest=null;const controller=new AbortController(),q=s=>page.querySelector(s);
  function notice(msg){if(!closed)q('.vr-admin-status').textContent=String(msg??'');}
- function close(){if(closed)return;try{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}catch{}tagEditor?.dispose();tagEditor=null;closed=true;indexingPanelInstance?.dispose();indexingPanelInstance=null;operationsPanel?.close();clearTimeout(summaryTimer);document.removeEventListener('visibilitychange',onSummaryVisibility);disposePilotReport?.();disposePilotReport=null;version++;controller.abort();disposeProposals?.();editor?.close();editor?.remove();editor=null;page.remove();document.body.classList.remove('vinyl-admin-page-open');window.removeEventListener('vinyl-account-change',onAccount);window.removeEventListener('vinyl-approval-change',onAccount);window.removeEventListener('keydown',onKey);document.removeEventListener('click',onSidebar,true);if(dismissCurrent===close)dismissCurrent=null;}
+ function close(){if(closed)return;identityPanel?.dispose();identityPanel=null;try{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}catch{}tagEditor?.dispose();tagEditor=null;closed=true;indexingPanelInstance?.dispose();indexingPanelInstance=null;operationsPanel?.close();clearTimeout(summaryTimer);document.removeEventListener('visibilitychange',onSummaryVisibility);disposePilotReport?.();disposePilotReport=null;version++;controller.abort();disposeProposals?.();editor?.close();editor?.remove();editor=null;page.remove();document.body.classList.remove('vinyl-admin-page-open');window.removeEventListener('vinyl-account-change',onAccount);window.removeEventListener('vinyl-approval-change',onAccount);window.removeEventListener('keydown',onKey);document.removeEventListener('click',onSidebar,true);if(dismissCurrent===close)dismissCurrent=null;}
  function onAccount(){
   accountRevision++;
   if(!canManage()){
+   q('[data-tab="master-identity"]').hidden=true;q('[data-pane="master-identity"]').hidden=true;
+   identityPanel?.dispose();identityPanel=null;
    tagEditor?.dispose();tagEditor=null;
    notice('관리자 인증을 확인해 주세요. 검토 화면은 유지되며 권한 확인 전 저장은 차단됩니다.');
    return;
   }
+  q('[data-tab="master-identity"]').hidden=false;
   // Token refresh or a routine account notification must not remove an active editor.
   if(!tagEditor&&q('[data-tab="tag-editor"]')?.getAttribute('aria-current')==='page'){
    tagEditor=mountTagEditor({container:q('[data-tag-editor]'),api,canManage:()=>!closed&&canManage(),initialAlbum:initialTagAlbum});
@@ -175,7 +182,7 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
  function onKey(e){if(e.key==='Escape'&&page.isConnected){e.preventDefault();close();}}
  function onSidebar(e){if(e.target.closest('.sidebar #nav button, .sidebar .brand'))close();}
  function check(){if(!canManage()){notice('관리자 인증을 확인해 주세요. 검토 화면은 유지됩니다.');throw Error('관리자 인증 확인 전 요청할 수 없습니다.');}}
- function tab(t){check();try{if(t==='tag-editor')sessionStorage.setItem(ADMIN_VIEW_KEY,'tag-editor');else{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}}catch{}if(t!=='tag-editor'){tagEditor?.dispose();tagEditor=null;}if(t==='tag-editor'&&!tagEditor)tagEditor=mountTagEditor({container:q('[data-tag-editor]'),api,canManage:()=>!closed&&canManage(),initialAlbum:initialTagAlbum||refreshAlbumSnapshot()});clearTimeout(summaryTimer);if(t!=='analysis'){disposePilotReport?.();disposePilotReport=null;}if(t!=='operations'){operationsPanel?.close();operationsPanel=null;}if(t!=='indexing'){indexingPanelInstance?.dispose();indexingPanelInstance=null;}q('.vr-preview-mode').hidden=t!=='members';for(const el of page.querySelectorAll('[data-pane]'))el.hidden=el.dataset.pane!==t;for(const b of page.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',String((b.dataset.tab===t||(t==='operations'&&b.dataset.tab==='analysis'))?'page':'false'));notice('');if(t==='analysis'&&!summarySeen)void readAiSummary();else if(t==='analysis'&&summaryLive)void readAiSummary();if(t==='operations'&&!operationsPanel)void openInlineOperations().catch(error=>notice(error?.message||'AI 작업 상태를 조회하지 못했습니다.'));if(t==='indexing'&&!indexingPanelInstance)void openInlineIndexing().catch(error=>notice(error?.message||'색인 관리 화면을 불러오지 못했습니다.'));if(t==='catalog')void catalog().catch(error=>{if(!closed)notice(error?.message||'카탈로그 상태를 조회하지 못했습니다.');});}
+ function tab(t){check();if(t!=='master-identity'){identityPanel?.dispose();identityPanel=null;}if(t==='master-identity'&&!identityPanel)identityPanel=mountMasterIdentity({container:q('[data-master-identity]'),canManage:()=>!closed&&canManage(),getAccessToken,base:NAS_URL+'/v2/artist-profiles/'});try{if(t==='tag-editor')sessionStorage.setItem(ADMIN_VIEW_KEY,'tag-editor');else{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}}catch{}if(t!=='tag-editor'){tagEditor?.dispose();tagEditor=null;}if(t==='tag-editor'&&!tagEditor)tagEditor=mountTagEditor({container:q('[data-tag-editor]'),api,canManage:()=>!closed&&canManage(),initialAlbum:initialTagAlbum||refreshAlbumSnapshot()});clearTimeout(summaryTimer);if(t!=='analysis'){disposePilotReport?.();disposePilotReport=null;}if(t!=='operations'){operationsPanel?.close();operationsPanel=null;}if(t!=='indexing'){indexingPanelInstance?.dispose();indexingPanelInstance=null;}q('.vr-preview-mode').hidden=t!=='members';for(const el of page.querySelectorAll('[data-pane]'))el.hidden=el.dataset.pane!==t;for(const b of page.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',String((b.dataset.tab===t||(t==='operations'&&b.dataset.tab==='analysis'))?'page':'false'));notice('');if(t==='analysis'&&!summarySeen)void readAiSummary();else if(t==='analysis'&&summaryLive)void readAiSummary();if(t==='operations'&&!operationsPanel)void openInlineOperations().catch(error=>notice(error?.message||'AI 작업 상태를 조회하지 못했습니다.'));if(t==='indexing'&&!indexingPanelInstance)void openInlineIndexing().catch(error=>notice(error?.message||'색인 관리 화면을 불러오지 못했습니다.'));if(t==='catalog')void catalog().catch(error=>{if(!closed)notice(error?.message||'카탈로그 상태를 조회하지 못했습니다.');});}
  function openPilotReport(){
   check();if(disposePilotReport)return;
   disposePilotReport=attachReviewToAdminPanel({adminRoot:q('[data-ai-pilot-report]'),isAdminVerified:true,
