@@ -1,0 +1,37 @@
+name: W12E final published readback
+on:
+  push:
+    branches: [qa/w12e-final-readback-20261129]
+permissions:
+  contents: read
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check production release and asset bytes
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, time, urllib.request, urllib.parse
+          base='https://jiondad.github.io/vinylroom/'
+          release='header-actions-7e915a0e2dd7'
+          expected={'admin-center.js':'0f183698f08acf1a7e931a93827614497ec2e2c8d0425d705a2bb46a485e97ee','artist-master-identity.js':'fd6c4aedecb8bc36ba73bc567b4845a0e34122ebc6562162621e2dddded8b780','artist-master-identity.css':'ae00a8c5c7f086583b1272e1e3d0c9fbcd29dfbc051c7e6797912da7f51a3793'}
+          def read(path):
+              req=urllib.request.Request(base+path+'?w12e-final=796fcef6',headers={'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=15) as r:
+                  final=urllib.parse.urlsplit(r.geturl())
+                  assert r.status==200 and final.scheme=='https' and final.netloc=='jiondad.github.io' and final.path.startswith('/vinylroom/')
+                  return r.read()
+          for attempt in range(10):
+              try:
+                  html=read('')
+                  assert ('releases/'+release+'/entry.js').encode() in html,'previous release still served'
+                  assert read('releases/'+release+'/entry.js')
+                  for name,sha in expected.items():
+                      assert hashlib.sha256(read('releases/'+release+'/'+name)).hexdigest()==sha,name
+                  break
+              except (OSError,AssertionError) as e:
+                  if attempt==9: raise
+                  print('readback pending:',e);time.sleep(10)
+          print(json.dumps({'state':'W12E_FINAL_LAYOUT_LIVE_ASSETS_PASS','release':release,'http':200,'sha256':expected,'nas_requests':0,'auth_requests':0,'writes':0}))
+          PY
