@@ -1,0 +1,27 @@
+name: W12E final layout qualification (no publish)
+on:
+  push:
+    branches: [qa/w12e-final-layout-20261129]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production build
+        working-directory: frontend
+        run: |
+          node scripts/header-actions-release.mjs
+          node scripts/copy-artist-profiles.mjs
+      - name: New layout boundaries
+        working-directory: frontend
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+          node tests/w12e-final-layout.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w12e-final-layout-not-published
+          path: frontend/qa-w12e-layout
