@@ -1,0 +1,52 @@
+name: W12E F6 published asset readback (read-only)
+on:
+  push:
+    branches: [qa/w12e-f6-live-readback-20261129]
+permissions:
+  contents: read
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify deployed HTML and exact release asset bytes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, re, time, urllib.request, urllib.parse
+          from urllib.error import HTTPError, URLError
+          base='https://jiondad.github.io/vinylroom/'
+          release='header-actions-16764b6ace2d'
+          expected={
+              'admin-center.js':'42399cf14bdce568b21dad6271a340b1a0475432fe4e2e0038c5279ace95e7a0',
+              'artist-master-identity.js':'f8a94a322d7da5bb0b59804f515c520f1581043dceb305add4d6e01958e40648',
+              'artist-master-identity.css':'0c47e928ee1d065edd6b2e7152ae3f894ad169c4d7687f764b2ae88ad93a6da5'
+          }
+          def get(path):
+              url=base+path+'?w12e-f6-readback=a341dd54'
+              req=urllib.request.Request(url,headers={'User-Agent':'VinylRoom-W12E-Public-Readback/1.0','Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=20) as r:
+                  final=urllib.parse.urlsplit(r.geturl())
+                  assert final.scheme=='https' and final.netloc=='jiondad.github.io' and final.path.startswith('/vinylroom/'),r.geturl()
+                  assert r.status==200,r.status
+                  return r.read(),r.headers.get('Content-Type','')
+          for attempt in range(6):
+              try:
+                  html,kind=get('')
+                  entries=re.findall(r'<script[^>]+type=["\']module["\'][^>]+src=["\']([^"\']+)',html.decode('utf-8'))
+                  assert len(entries)==1 and entries[0].split('?',1)[0]=='releases/'+release+'/entry.js',entries
+                  break
+              except (HTTPError,URLError,AssertionError) as e:
+                  if attempt==5: raise
+                  print('CDN propagation check:',str(e)); time.sleep(10)
+          entry,kind=get('releases/'+release+'/entry.js')
+          assert len(entry)>0 and 'javascript' in kind,kind
+          results=[]
+          for name,sha in expected.items():
+              data,kind=get('releases/'+release+'/'+name)
+              actual=hashlib.sha256(data).hexdigest()
+              assert actual==sha,(name,actual,sha)
+              assert ('javascript' if name.endswith('.js') else 'text/css') in kind,kind
+              results.append({'file':name,'status':200,'sha256':actual,'bytes':len(data)})
+          print(json.dumps({'state':'W12E_F6_LIVE_ASSETS_READBACK_PASS','url':base,'release':release,'html_status':200,'entry_status':200,'assets':results,'auth_requests':0,'nas_requests':0,'writes':0},ensure_ascii=False))
+          PY
