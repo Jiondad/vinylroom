@@ -29,7 +29,7 @@ export function mountMasterIdentity({container,canManage,getAccessToken,base,fet
   finally{if(!disposed)lock(false);}
  }
  function draw(items){
-  list.replaceChildren();if(!items.length){list.append(el('p','확인할 미확정 연결이 없습니다.'));return;}
+  list.replaceChildren();if(!items.length){return;}
   for(const item of items){
    const card=el('article');card.className='vr-master-review';
    card.append(el('h3',item.name||item.catalog_key),el('p',(item.state==='deferred'?'미확정 유지':'신원 확인 필요')+' · '+(item.active?'보유 앨범 있음':'현재 보유 앨범 없음')));
@@ -48,7 +48,7 @@ export function mountMasterIdentity({container,canManage,getAccessToken,base,fet
  async function load(keepMessage=false){
   const version=++epoch;refresh.disabled=true;
   if(!keepMessage)status.textContent='미확정 연결 조회 중…';
-  try{const caps=await request('capabilities');if(!caps.master_identity_review)throw Error('NAS 신원 확인 연결이 아직 비활성화되어 있습니다.');writable=caps.master_identity_write===true;const data=await request('identity-reviews');if(disposed||version!==epoch)return;context=data.context;draw(data.items.map(x=>({...x,review_id:x.review_id??x.id})));if(!keepMessage)status.textContent=data.items.length+'건 표시'+(writable?'':' · 조회 전용: NAS 쓰기 연결 필요');}
+  try{const caps=await request('capabilities');if(!caps.master_identity_review)throw Error('NAS 신원 확인 연결이 아직 비활성화되어 있습니다.');writable=caps.master_identity_write===true;const data=await request('identity-reviews');if(disposed||version!==epoch)return;context=data.context;draw(data.items.map(x=>({...x,review_id:x.review_id??x.id})));if(!keepMessage)status.textContent=(data.items.length?data.items.length+'건 표시':'확인할 미확정 연결이 없습니다.')+(writable?'':' · 조회 전용: NAS 쓰기 연결 필요');}
   catch(error){if(!disposed&&version===epoch){list.replaceChildren();status.textContent=error.message;}}
   finally{if(!disposed)refresh.disabled=false;}
  }
