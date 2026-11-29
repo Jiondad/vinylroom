@@ -1,0 +1,27 @@
+name: W12E F6 qualification (no publish)
+on:
+  push:
+    branches: [qa/w12e-f6-20261129]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production build
+        working-directory: frontend
+        run: |
+          node scripts/header-actions-release.mjs
+          node scripts/copy-artist-profiles.mjs
+      - name: Browser qualification
+        working-directory: frontend
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+          node tests/w12e-f6-browser.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w12e-f6-qa-not-published
+          path: frontend/qa-w12e-f6
