@@ -1,0 +1,26 @@
+name: W14 artist photo qualification
+on:
+  push:
+    branches: [fix/w14-artist-photo-loading-20261130]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check dist/artist-gallery.js
+          node --check dist/artist-image-core.js
+          node --test tests/w14-artist-photo-loading.test.mjs
+      - run: |
+          node scripts/header-actions-release.mjs
+          node scripts/copy-artist-profiles.mjs
+      - run: |
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const html=fs.readFileSync("out/index.html","utf8"); const release=html.match(/releases\/([^/"]+)\/entry\.js/)[1]; for (const name of ["artist-gallery.js","artist-image-core.js"]) assert.equal(fs.readFileSync("out/releases/"+release+"/"+name,"utf8"),fs.readFileSync("dist/"+name,"utf8")); console.log("W14 candidate assets verified", release);'
