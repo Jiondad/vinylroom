@@ -25,7 +25,7 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
   const countLabel=(n)=>`${n.toLocaleString('ko-KR')}명`;
   function setArtists(next){
     currentArtists=(Array.isArray(next)?next:[]).map(normalizeArtist).filter(Boolean);
-    if(mode==='grid')render(true);
+    if(mode==='grid'){shown=0;render(true);}
   }
   function createCard(artist,index){
     let entry=profileFor(profiles,artist.key);
@@ -41,6 +41,7 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
           entry=older;img.src=new URL(older.thumb,sameOriginAssetBase(older.assetBaseUrl)).href;return;
         }
         if(!portrait.isConnected)return;
+        portrait.setAttribute('aria-label',`${artist.name} 아티스트 홈`);
         portrait.classList.add('vr-ae-card-placeholder');portrait.replaceChildren(makePlaceholder());
       });
       portrait.append(img);
@@ -66,7 +67,6 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
   }
   function render(reset){const previous=shown;if(reset){grid.replaceChildren();shown=0;}appendPage();if(reset)while(shown<Math.min(previous,currentArtists.length))appendPage();}
   async function ensureManifest(){
-    if(fetchAttempted)return;
     if(loading)return loading;
     loading=loadArtistProfiles(manifestUrl).then(value=>{profiles=value;manifestFailed=false;fetchAttempted=true;})
       .catch(()=>{profiles={};manifestFailed=true;fetchAttempted=false;}).finally(()=>{loading=null;});
@@ -82,8 +82,9 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
     mode=next;updateControls();
     if(mode==='grid'){
       if(!fetchAttempted){render(true);status.textContent='사진 라이브러리 불러오는 중…';}
+      const before=profiles;
       await ensureManifest();if(disposed||mode!=='grid')return;
-      render(true);
+      if(before!==profiles||!shown||manifestFailed)render(true);
     }
   }
   listButton.addEventListener('click',()=>{void setView('list');});
