@@ -33,27 +33,39 @@ export function sameOriginAssetBase(baseUrl) {
   if (resolved.origin !== origin && resolved.origin !== new URL(NAS_URL).origin) throw Error('artist_asset_requires_trusted_origin');
   return resolved;
 }
+// Live manifests are authoritative: never resurrect removed photos from a static snapshot.
 export async function loadArtistProfiles(manifestUrl) {
   const url = new URL(manifestUrl,window.location.href);
   if (url.origin !== window.location.origin && url.origin !== new URL(NAS_URL).origin) throw Error('artist_manifest_requires_trusted_origin');
   const live=url.origin===new URL(NAS_URL).origin;
   if(live && cache.has(url.href) && manifestExpiry.has(url.href) && Date.now()>=manifestExpiry.get(url.href)){cache.delete(url.href);manifestExpiry.delete(url.href);}
   if (!cache.has(url.href)) {
-    const pending = fetch(url.href,{credentials:'omit',redirect:'error',cache:live?'no-store':'default',signal:AbortSignal.timeout(10000)}).then(async response=>{
-      if (!response.ok) throw Error(`artist_manifest_http_${response.status}`);
-      const content = await response.json();
-      if (content?.schema !== 1 || !content.profiles || typeof content.profiles !== 'object' || Array.isArray(content.profiles))
-        throw Error('artist_manifest_invalid');
-      manifestErrors.delete(url.href);
-      return Object.fromEntries(Object.entries(content.profiles).map(([key,entry])=>
-        [key,{...entry,assetBaseUrl:live?NAS_URL+'/v2/public/artist-profiles/':STATIC_ASSETS}]));
-    }).catch(async error=>{
-      manifestErrors.add(url.href);
-      if(live){const previous=manifestSnapshots.get(url.href);if(previous)return previous;try{return await loadArtistProfiles(STATIC_MANIFEST);}catch{}}
-      cache.delete(url.href);throw error;
-    });
+    const pending = (async()=>{
+      for(let attempt=0;attempt<(live?3:1);attempt++){
+        try{
+          const response=await fetch(url.href,{credentials:'omit',redirect:'error',cache:live?'no-store':'default',signal:AbortSignal.timeout(10000)});
+          if(!response.ok)throw Error(`artist_manifest_http_${response.status}`);
+          const content=await response.json();
+          if(content?.schema!==1||!content.profiles||typeof content.profiles!=='object'||Array.isArray(content.profiles))throw Error('artist_manifest_invalid');
+          return Object.fromEntries(Object.entries(content.profiles).map(([key,entry])=>[key,{...entry,assetBaseUrl:live?NAS_URL+'/v2/public/artist-profiles/':STATIC_ASSETS}]));
+        }catch(error){
+          if(attempt===(live?2:0))throw error;
+          await new Promise(resolve=>setTimeout(resolve,attempt===0?300:900));
+        }
+      }
+    })();
     cache.set(url.href,pending);
-    pending.then(profiles=>{if(cache.get(url.href)===pending){manifestSnapshots.set(url.href,profiles);manifestExpiry.set(url.href,Date.now()+LIVE_MANIFEST_MS);}},()=>{});
+    pending.then(profiles=>{
+      if(cache.get(url.href)===pending){
+        manifestErrors.delete(url.href);
+        manifestSnapshots.set(url.href,profiles);
+        manifestExpiry.set(url.href,Date.now()+LIVE_MANIFEST_MS);
+      }
+    },()=>{
+      if(cache.get(url.href)===pending){
+        cache.delete(url.href);manifestExpiry.delete(url.href);manifestSnapshots.delete(url.href);manifestErrors.add(url.href);
+      }
+    });
   }
   return cache.get(url.href);
 }
@@ -72,7 +84,8 @@ export function prefetchArtistHomePortrait(manifestUrl,artistKey){
  }).catch(()=>{});
 }
 export async function previousArtistProfile(key){
- try{return profileFor(await loadArtistProfiles(STATIC_MANIFEST),key);}catch{return null;}
+ // A public live photo may have been explicitly removed. Do not use stale static assets.
+ return null;
 }
 export function invalidateArtistProfiles(manifestUrl) {
   const url=new URL(manifestUrl,window.location.href);
