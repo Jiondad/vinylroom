@@ -1,0 +1,33 @@
+name: W16 relationship photo qualification
+on:
+  push:
+    branches: [fix/w16-unowned-artist-photo-20261130]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Focused request tests
+        run: |
+          node --check dist/artist-profile-editor.js
+          node --check dist/artist-relationship-links.js
+          node --test tests/w16-relationship-photo.test.mjs
+      - name: Build candidate without publishing
+        run: |
+          node scripts/header-actions-release.mjs
+          node scripts/copy-artist-profiles.mjs
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const r=fs.readFileSync("out/index.html","utf8").match(/releases\/([^/"]+)\/entry\.js/)[1]; for(const n of ["artist-profile-editor.js","artist-relationship-links.js"])assert.equal(fs.readFileSync("out/releases/"+r+"/"+n,"utf8"),fs.readFileSync("dist/"+n,"utf8")); console.log("W16 release assets match",r);'
+      - name: Browser fixture PC and mobile
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+          node tests/w16-relationship-photo-browser.mjs
