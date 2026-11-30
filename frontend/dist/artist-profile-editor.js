@@ -1,4 +1,4 @@
-import {normalizeRelated,mountRelatedEditor,relationshipPhotoFields,relationshipPhotoPath} from './artist-relationship-links.js';
+import {normalizeRelated,mountRelatedEditor,relationshipPhotoFields,relationshipPhotoPath,relationshipPhotoRequest} from './artist-relationship-links.js';
 import {normalizeMembers,mountMembersEditor,memberUpdate} from './artist-members.js';
 import {NAS_URL} from './config.js';
 import {invalidateArtistProfiles} from './artist-image-core.js';
@@ -8,7 +8,7 @@ const base=NAS_URL+'/v2/artist-profiles/';
 const node=(tag,label)=>{const el=document.createElement(tag);if(label)el.textContent=label;return el;};
 
 export function createArtistProfileManager({allowed,token,onUpdated}){
- let available=false,lastCheck=0,introAvailable=false,membersAvailable=false,relationshipAvailable=false,relationshipPhotosAvailable=false;
+ let available=false,lastCheck=0,introAvailable=false,membersAvailable=false,relationshipAvailable=false,relationshipPhotosAvailable=false,masterRelationshipPhotosAvailable=false;
  async function request(path,{body=null}={}){
   if(!allowed())throw Error('관리자 권한이 필요합니다.');
   const access=await token();
@@ -21,7 +21,7 @@ export function createArtistProfileManager({allowed,token,onUpdated}){
  async function verify(){
   if(!allowed()){available=false;return false;}
   if(available&&Date.now()-lastCheck<30000)return true;
-  try{const data=await request('capabilities');available=data.enabled===true&&data.schema===1;introAvailable=data.introduction===true;membersAvailable=data.members===true&&data.artist_kind===true;relationshipAvailable=data.relationship_links===true;relationshipPhotosAvailable=data.relationship_photos===true;lastCheck=Date.now();}
+  try{const data=await request('capabilities');available=data.enabled===true&&data.schema===1;introAvailable=data.introduction===true;membersAvailable=data.members===true&&data.artist_kind===true;relationshipAvailable=data.relationship_links===true;relationshipPhotosAvailable=data.relationship_photos===true;masterRelationshipPhotosAvailable=data.master_relationship_photos===true;lastCheck=Date.now();}
   catch{available=false;}
   return available;
  }
@@ -95,7 +95,7 @@ export function createArtistProfileManager({allowed,token,onUpdated}){
   intro.setAttribute('aria-label','아티스트 소개');if(!introAvailable)intro.title='NAS 소개 저장 연결이 필요합니다.';
   introLabel.append(intro);let originalIntro=intro.value;
   const canLink=relationshipAvailable;let photoBusy=false;
-  const photoOptions=kind=>relationshipPhotosAvailable?{allowed:()=>!photoBusy&&(kind!=='members'||(originalKind==='group'&&kindSelect.value==='group')),assetUrl:path=>ARTIST_ASSETS+relationshipPhotoPath(path),save:(name,file)=>changeRelationshipPhoto(kind,name,file)}:null;
+  const photoOptions=kind=>relationshipPhotosAvailable?{allowed:()=>!photoBusy&&(kind!=='members'||(originalKind==='group'&&kindSelect.value==='group')),assetUrl:path=>ARTIST_ASSETS+relationshipPhotoPath(path),masterRequired:masterRelationshipPhotosAvailable,save:(target,file)=>changeRelationshipPhoto(kind,target,file)}:null;
   const searchRelationships=async q=>{const result=await request('candidates'+params+'&relationship_query='+encodeURIComponent(q));if(!Array.isArray(result.items))throw Error('검색 응답 형식을 확인하세요.');return result.items;};
   const kindPanel=node('fieldset');kindPanel.className='vr-ae-kind-panel';kindPanel.hidden=!membersAvailable;
   const kindLabel=node('label','아티스트 유형'),kindSelect=node('select');
@@ -133,14 +133,16 @@ export function createArtistProfileManager({allowed,token,onUpdated}){
   function hasUnsaved(){if(chosenFile||autoSelect?.value==='auto'||intro.value!==originalIntro)return true;try{return !!(membersEditor&&memberUpdate(kindSelect.value,kindSelect.value==='group'?membersEditor.value():[],originalKind,originalMembers))||!!(relatedEditor&&JSON.stringify(relatedEditor.value())!==JSON.stringify(originalRelated));}catch{return true;}}
   // Editing is explicit-close only: a text selection ending outside the form can synthesize a backdrop click.
   topClose.onclick=close;cancel.onclick=close;document.addEventListener('keydown',onKey);cancel.focus();
-  async function changeRelationshipPhoto(kind,name,file){
+  async function changeRelationshipPhoto(kind,target,file){
    if(photoBusy||!relationshipPhotosAvailable)throw Error('사진 저장 상태를 확인하세요.');
    photoBusy=true;kindPanel.disabled=true;relatedPanel.disabled=true;for(const b of controls.querySelectorAll('button'))b.disabled=true;
    try{
     if(!await verify())throw Error('관리자 권한을 다시 확인하세요.');
-    const body={action:file?'relationship_photo_set':'relationship_photo_clear',relationship_kind:kind,relationship_name:name};
+    const body=relationshipPhotoRequest(kind,target,file,masterRelationshipPhotosAvailable);
     if(file){const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));body.image=btoa(binary);body.admin_upload=true;}
     const result=await request('manage'+params,{body});
+    if(body.master_artist_id&&result.master_artist_id!==body.master_artist_id)throw Error('사진 저장 대상 응답이 일치하지 않습니다. 편집창을 다시 열어 확인하세요.');
+    invalidateArtistProfiles(ARTIST_MANIFEST);
     if(file&&!relationshipPhotoFields(result).photo_thumb)throw Error('사진 저장 응답을 확인하세요. 편집창을 다시 열어 확인할 수 있습니다.');
     if(!file&&(result.photo_thumb!==null||result.photo_full!==null))throw Error('사진 삭제 응답을 확인하세요.');
     message.textContent=file?'사진 저장 완료':'사진 삭제 완료';
@@ -155,14 +157,22 @@ export function createArtistProfileManager({allowed,token,onUpdated}){
    try{for(const step of (action==='delete'?['hide','clear']:action==='auto'?['clear','unhide']:[action]))await request('manage'+params,{body:{action:step,...extra}});if(introUpdate!==null&&action!=='introduction')await request('manage'+params,{body:{action:'introduction',introduction:introUpdate}});invalidateArtistProfiles(ARTIST_MANIFEST);if(action!=='delete')originalIntro=intro.value;resetPhoto();file.value='';if(autoSelect)autoSelect.value='';message.textContent='기본 정보 저장 완료';await onUpdated();for(const button of controls.querySelectorAll('button'))button.disabled=false;}
    catch(err){message.textContent=err.message;}finally{kindPanel.disabled=false;relatedPanel.disabled=false;for(const button of controls.querySelectorAll('button'))button.disabled=false;}
   }
+  // A saved draft is not an authoritative identity receipt. Re-read the exact saved rows before enabling photos.
+  async function refreshSavedRows(kind,editor,expected,expectedKind=null){
+   editor.setSavedRows([]);
+   try{const fresh=await request('candidates'+params);const normalize=kind==='members'?normalizeMembers:normalizeRelated;
+    if((expectedKind!==null&&fresh.artist_kind!==expectedKind)||JSON.stringify(normalize(fresh[kind]))!==JSON.stringify(expected))throw Error('relationship_readback_changed');
+    editor.setSavedRows(fresh[kind]);return true;
+   }catch{return false;}
+  }
   memberSave.onclick=async()=>{if(photoBusy||!membersAvailable||!membersEditor)return;let payload;try{payload=memberUpdate(kindSelect.value,kindSelect.value==='group'?membersEditor.value():[],originalKind,originalMembers);if(!payload){message.textContent='변경할 유형이나 멤버 정보가 없습니다.';return;}}catch(err){message.textContent=err.message;return;}
    kindPanel.disabled=true;relatedPanel.disabled=true;for(const b of controls.querySelectorAll('button'))b.disabled=true;
-   try{await request('manage'+params,{body:{action:'members',...payload}});originalKind=payload.artist_kind;if(payload.members){originalMembers=payload.members;membersEditor.setSavedRows(payload.members);}message.textContent='유형·멤버 저장 완료';await onUpdated();}
+   try{await request('manage'+params,{body:{action:'members',...payload}});originalKind=payload.artist_kind;let photoReady=true;if(payload.members){originalMembers=payload.members;photoReady=await refreshSavedRows('members',membersEditor,payload.members,payload.artist_kind);}else membersEditor.setSavedRows([]);message.textContent=photoReady?'유형·멤버 저장 완료':'유형·멤버 저장 완료 · 사진 등록 전 편집창을 다시 열어 주세요.';await onUpdated();}
    catch(err){message.textContent=err.message;}finally{kindPanel.disabled=false;relatedPanel.disabled=false;for(const b of controls.querySelectorAll('button'))b.disabled=false;}
   };
   relatedSave.onclick=async()=>{if(photoBusy||!relatedEditor)return;let rows;try{rows=relatedEditor.value();if(JSON.stringify(rows)===JSON.stringify(originalRelated)){message.textContent='변경할 관련 아티스트가 없습니다.';return;}}catch(e){message.textContent=e.message;return;}
    relatedPanel.disabled=true;kindPanel.disabled=true;for(const b of controls.querySelectorAll('button'))b.disabled=true;
-   try{await request('manage'+params,{body:{action:'related_artists',related_artists:rows}});originalRelated=rows;relatedEditor.setSavedRows(rows);message.textContent='관련 아티스트 저장 완료';await onUpdated();}
+   try{await request('manage'+params,{body:{action:'related_artists',related_artists:rows}});originalRelated=rows;const photoReady=await refreshSavedRows('related_artists',relatedEditor,rows);message.textContent=photoReady?'관련 아티스트 저장 완료':'관련 아티스트 저장 완료 · 사진 등록 전 편집창을 다시 열어 주세요.';await onUpdated();}
    catch(e){message.textContent=e.message;}finally{relatedPanel.disabled=false;kindPanel.disabled=false;for(const b of controls.querySelectorAll('button'))b.disabled=false;}
   };
   hide.onclick=()=>void change('delete');
