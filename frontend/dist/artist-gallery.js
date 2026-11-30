@@ -27,23 +27,24 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
     currentArtists=(Array.isArray(next)?next:[]).map(normalizeArtist).filter(Boolean);
     if(mode==='grid')render(true);
   }
-  function createCard(artist){
+  function createCard(artist,index){
     let entry=profileFor(profiles,artist.key);
     const card=document.createElement('article');card.className='vr-ae-card';
     const portrait=document.createElement('button');portrait.type='button';portrait.className='vr-ae-card-image';
     portrait.setAttribute('aria-label',entry?`${artist.name} 사진 확대`:`${artist.name} 아티스트 홈`);
     if(entry){
       const img=document.createElement('img');const root=sameOriginAssetBase(entry.assetBaseUrl||assetBaseUrl);
-      img.src=new URL(entry.thumb,root).href;img.alt='';img.loading='lazy';img.decoding='async';
+      img.alt='';img.loading=index<12?'eager':'lazy';img.decoding='async';if(index<6)img.fetchPriority='high';img.src=new URL(entry.thumb,root).href;
       img.addEventListener('error',async()=>{
         const older=await previousArtistProfile(artist.key);
         if(older&&(older.thumb!==entry.thumb||older.assetBaseUrl!==entry.assetBaseUrl)){
           entry=older;img.src=new URL(older.thumb,sameOriginAssetBase(older.assetBaseUrl)).href;return;
         }
+        if(!portrait.isConnected)return;
         portrait.classList.add('vr-ae-card-placeholder');portrait.replaceChildren(makePlaceholder());
       });
       portrait.append(img);
-      portrait.addEventListener('click',()=>{if(typeof openViewer==='function')openViewer({entry,artistKey:artist.key,artistName:artist.name});else openArtistImageViewer({entry,assetBaseUrl,title:artist.name});});
+      portrait.addEventListener('click',()=>{if(!portrait.querySelector('img')){openArtist(artist);return;}if(typeof openViewer==='function')openViewer({entry,artistKey:artist.key,artistName:artist.name});else openArtistImageViewer({entry,assetBaseUrl,title:artist.name});});
     }else{
       portrait.classList.add('vr-ae-card-placeholder');portrait.append(makePlaceholder());
       portrait.addEventListener('click',()=>openArtist(artist));
@@ -58,17 +59,17 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
   function makePlaceholder(){const i=document.createElement('span');i.className='vr-ae-placeholder-icon';i.textContent='♫';i.setAttribute('aria-hidden','true');return i;}
   function appendPage(){
     const until=Math.min(currentArtists.length,shown+pageSize);
-    const frag=document.createDocumentFragment();for(let i=shown;i<until;i++)frag.append(createCard(currentArtists[i]));
+    const frag=document.createDocumentFragment();for(let i=shown;i<until;i++)frag.append(createCard(currentArtists[i],i));
     grid.append(frag);shown=until;
     loadMore.hidden=shown>=currentArtists.length;
-    status.textContent=manifestFailed?`${countLabel(currentArtists.length)} · 사진 라이브러리가 아직 연결되지 않았습니다. 기본 카드로 표시합니다.`:`${countLabel(currentArtists.length)} · 사진이 없는 아티스트도 표시됩니다`;
+    status.textContent=manifestFailed?`${countLabel(currentArtists.length)} · 사진 조회 실패 · 사진 보기 버튼을 누르면 다시 시도합니다.`:`${countLabel(currentArtists.length)} · 사진이 없는 아티스트도 표시됩니다`;
   }
-  function render(reset){if(reset){grid.replaceChildren();shown=0;}appendPage();}
+  function render(reset){const previous=shown;if(reset){grid.replaceChildren();shown=0;}appendPage();if(reset)while(shown<Math.min(previous,currentArtists.length))appendPage();}
   async function ensureManifest(){
     if(fetchAttempted)return;
     if(loading)return loading;
-    loading=loadArtistProfiles(manifestUrl).then(value=>{profiles=value;fetchAttempted=true;})
-      .catch(()=>{profiles={};manifestFailed=true;fetchAttempted=true;}).finally(()=>{loading=null;});
+    loading=loadArtistProfiles(manifestUrl).then(value=>{profiles=value;manifestFailed=false;fetchAttempted=true;})
+      .catch(()=>{profiles={};manifestFailed=true;fetchAttempted=false;}).finally(()=>{loading=null;});
     return loading;
   }
   function updateControls(){
