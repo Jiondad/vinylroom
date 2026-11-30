@@ -43,7 +43,7 @@ try{
   const edit=async name=>page.locator('.artist-compact-item').filter({hasText:name}).getByRole('button',{name:'편집',exact:true}).click();
   const file={name:'fixture.jpg',mimeType:'image/jpeg',buffer:Buffer.from([255,216,255,217])};
   const upload=async()=>page.locator('.artist-compact-detail input[type=file]').setInputFiles(file);
-  const result=async text=>page.locator('.artist-relation-photo-notice').getByText(text,{exact:true}).waitFor();
+  const result=async text=>page.locator('.artist-relation-photo-notice').filter({hasText:text}).waitFor();
   await page.getByRole('tab',{name:'유형·멤버'}).click();await edit('Ric Grech');
   await upload();await result('사진 저장 완료');
   await page.getByRole('button',{name:'사진 삭제',exact:true}).filter({visible:true}).last().click();await result('사진 삭제 완료');
@@ -55,7 +55,7 @@ try{
   await page.getByRole('textbox',{name:'멤버 이름 검색'}).fill('New Member');
   await page.getByRole('button',{name:'직접 추가',exact:true}).click();
   await page.getByRole('button',{name:'유형·멤버 저장',exact:true}).click();
-  await page.locator('.vr-ae-editor-message').getByText('유형·멤버 저장 완료',{exact:true}).waitFor();
+  await page.locator('.vr-ae-editor-message').filter({hasText:/^유형·멤버 저장 완료$/}).waitFor();
   await edit('New Member');await upload();await result('사진 저장 완료');
   const writes=await page.evaluate(()=>window.writes);
   assert.deepEqual(writes.map(w=>[w.action,w.master_artist_id??null]),[['relationship_photo_set',ric],['relationship_photo_clear',ric],['relationship_photo_set',ric],['relationship_photo_set',related],['members',null],['relationship_photo_set',newId]]);
