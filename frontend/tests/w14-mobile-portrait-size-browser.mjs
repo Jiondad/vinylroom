@@ -7,7 +7,7 @@ const server=createServer(async(req,res)=>{
  try{
   if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body class="vr-ds-v2"><main style="margin:0;padding:12px"><section class="artist-home"><div class="artist-profile"><div class="artist-portrait-column"><div class="artist-portrait"></div></div><div class="artist-intro"><h1>Derek And The Dominos</h1><p class="artist-main-genre">Rock</p><p class="artist-summary">Introduction across both columns.</p><p class="artist-holdings">소장 앨범 10장</p></div></div></section></main></body></html>');return;}
   if(!req.url.startsWith('/releases/'+release+'/')||req.url.includes('..'))throw Error('path');
-  res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile('out'+req.url));
+  res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');let bytes;try{bytes=await readFile('out'+req.url);}catch(error){if(!req.url.endsWith('.css'))throw error;bytes=await readFile('out/'+req.url.split('/').pop());}res.end(bytes);
  }catch{res.statusCode=404;res.end();}
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -23,7 +23,7 @@ try{
   await page.goto(origin);
   await page.evaluate(async({release,reverse})=>{
    const css=['style.css','theme.css','design-v2-tokens.css','design-v2.css',...(reverse?['artist-experience.css','artist-home.css']:['artist-home.css','artist-experience.css'])];
-   for(const name of css)await new Promise((resolve,reject)=>{const link=document.createElement('link');link.rel='stylesheet';link.href='/releases/'+release+'/'+name;link.onload=resolve;link.onerror=reject;document.head.append(link);});
+   for(const name of css)await new Promise((resolve,reject)=>{const link=document.createElement('link');link.rel='stylesheet';link.href='/releases/'+release+'/'+name;link.onload=resolve;link.onerror=()=>reject(Error('stylesheet missing: '+name));document.head.append(link);});
    const {NAS_URL}=await import('/releases/'+release+'/config.js');
    const {mountArtistHomeImage}=await import('/releases/'+release+'/artist-image-core.js');
    window.fetch=async()=>Response.json({schema:1,profiles:{Derek:{thumb:'images/'+'a'.repeat(24)+'-thumb.webp',full:'images/'+'a'.repeat(24)+'-full.webp',full_dimensions:[800,600]}}});
