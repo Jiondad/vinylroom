@@ -1,0 +1,28 @@
+name: W14 mobile portrait qualification
+on:
+  push:
+    branches: [fix/w14-mobile-portrait-size-20261201]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build existing production candidate
+        run: |
+          node scripts/header-actions-release.mjs
+          node scripts/copy-artist-profiles.mjs
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const r=fs.readFileSync("out/index.html","utf8").match(/releases\/([^/"]+)\/entry\.js/)[1]; assert.equal(fs.readFileSync("out/releases/"+r+"/artist-home.css","utf8"),fs.readFileSync("dist/artist-home.css","utf8"));'
+      - name: Responsive portrait geometry
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+          node tests/w14-mobile-portrait-size-browser.mjs
