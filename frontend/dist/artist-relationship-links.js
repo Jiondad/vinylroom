@@ -84,7 +84,7 @@ export function stageRelationshipRow(rows,name,target,defaults={},max=150){
  return {name,...defaults,...(t?{catalog_target:t}:{})};
 }
 // Role choices use the existing comma-separated roles field; no NAS schema change.
-export const MEMBER_ROLE_GROUPS=Object.freeze([["보컬",["Vocal","Chorus"]],["현악기",["Guitar","Lead Guitar","Rhythm Guitar","Acoustic Guitar","Slide Guitar","Pedal Steel Guitar","Bass","Double Bass","Mandolin","Banjo","Sitar","Violin","Cello"]],["건반악기",["Piano","Keyboard","Synth","Organ","Mellotron","Accordion"]],["타악기",["Drums","Percussion"]],["관악기",["Flute","Harmonica","Saxophone","Trumpet","Trombone","Clarinet"]],["기타",["Programming"]]].map(([label,roles])=>Object.freeze([label,Object.freeze(roles)])));
+export const MEMBER_ROLE_GROUPS=Object.freeze([["보컬",["Vocal","Chorus","Sub Vocal","Rapper","Sub Rapper"]],["현악기",["Guitar","Lead Guitar","Rhythm Guitar","Acoustic Guitar","Slide Guitar","Pedal Steel Guitar","Bass","Double Bass","Mandolin","Banjo","Sitar","Violin","Cello"]],["건반악기",["Piano","Keyboard","Synth","Organ","Mellotron","Accordion"]],["타악기",["Drums","Percussion"]],["관악기",["Flute","Harmonica","Saxophone","Trumpet","Trombone","Clarinet"]],["기타",["Programming"]]].map(([label,roles])=>Object.freeze([label,Object.freeze(roles)])));
 export const MEMBER_ROLE_OPTIONS=Object.freeze(MEMBER_ROLE_GROUPS.flatMap(([,roles])=>roles));
 export function memberRoleKey(value){const k=String(value??'').trim().normalize('NFC').toLowerCase();return k==='rythm guitar'?'rhythm guitar':k;}
 export function memberRoleParts(value){return String(value??'').split(',').map(v=>v.trim()).filter(Boolean);}
