@@ -19,7 +19,7 @@ export function normalizeArtist(item) {
   if (typeof item.key !== 'string' || !item.key.trim()) return null;
   const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.key;
   const albumCount = Number.isFinite(item.albumCount) && item.albumCount >= 0 ? Math.floor(item.albumCount) : null;
-  return {key:item.key, name, albumCount, genre:typeof item.genre === 'string'?item.genre:''};
+  return {key:item.key, name, albumCount, genre:typeof item.genre === 'string'?item.genre:'',...(item.identityTarget?.kind==='split'?{identityTarget:item.identityTarget}:{})};
 }
 export function profileFor(profiles, key) {
   if (!profiles || typeof profiles !== 'object' || typeof key !== 'string') return null;
