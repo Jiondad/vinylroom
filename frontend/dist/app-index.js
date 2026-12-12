@@ -195,20 +195,21 @@ function randomCatalogLabel(kind,value,label){
  return `<span class="random-catalog-label" title="${text}">${catalogLink(kind,value,label,{trusted:true})}<span class="random-mobile-label">${text}</span></span>`;
 }
 function showIdentityChoices(resolved){
+ const at=generation,albumAt=albumRequestGeneration;
  if(!resolved.options.length){toast('선택할 아티스트가 없습니다.');return;}
  modal('동명이인 아티스트 선택',resolved.options.map((t,i)=>'<p><button type="button" data-w19-choice="'+i+'">'+esc(t.name)+' · '+esc(t.qualifier)+'</button></p>').join(''));
- $('#dialog-content').querySelectorAll('[data-w19-choice]').forEach(b=>b.onclick=()=>{const target=resolved.options[Number(b.dataset.w19Choice)];if(!target)return;$('#dialog').close();void browseArtist(target);});
+ $('#dialog-content').querySelectorAll('[data-w19-choice]').forEach(b=>b.onclick=()=>{const target=resolved.options[Number(b.dataset.w19Choice)];if(!target||at!==generation||albumAt!==albumRequestGeneration){$('#dialog').close();return;}$('#dialog').close();void browseArtist(target);});
 }
 async function browseArtist(input,albumId=null){
  if(!W19_UI_ENABLED)return selectArtist(input,null);
- const intent=++identityIntent,at=generation;
+ const intent=++identityIntent,at=generation,albumAt=albumRequestGeneration;
  try{
   const target=typeof input==='string'?(albumId?await identityNav.fromAlbum(albumId,input):await identityNav.fromName(input)):readHistory(input);
-  if(intent!==identityIntent||at!==generation)return;
+  if(intent!==identityIntent||at!==generation||albumAt!==albumRequestGeneration)return;
   if(target.kind==='choices'){showIdentityChoices(target);return;}
   if(target.kind==='review'){toast('아티스트 신원 확인이 필요합니다.');return;}
   return selectArtist(target.name,target.kind==='split'?target:null);
- }catch(error){if(intent===identityIntent&&at===generation)toast(error.message);}
+ }catch(error){if(intent===identityIntent&&at===generation&&albumAt===albumRequestGeneration)toast(error.message);}
 }
 function selectArtist(catalogArtist,target){
  // The catalog's exact artist value is the existing /v2/albums artist filter key.
@@ -218,7 +219,8 @@ function selectArtist(catalogArtist,target){
  pendingArtistTransition=transition;
  clearTimeout(searchTimer);catalogRequests.cancel();
  if(!target)prefetchArtistPortrait(catalogArtist);
- artistIdentity=target;lastArtistCategoryCounts=null;
+ if(artistIdentity||target)lastArtistCategoryCounts=null;
+ artistIdentity=target;
  artist=catalogArtist;letter=category=artistGroup='';view='library';page=1;
  for(const id of ['search','genre','format'])$('#'+id).value='';
  $('#sort').value='year';
