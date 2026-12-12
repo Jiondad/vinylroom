@@ -15,6 +15,7 @@ import {discTrackLayout} from './disc-tracks.js';
 import {createListToolbar} from './list-toolbar.js';
 import {arrangeHomeSummary,fitTodayCovers} from './home-layout.js';
 import {createNavigationHistory,navigationSnapshot} from './navigation-history.js';
+import {W19_UI_ENABLED,createIdentityNavigation,readHistory,selectionKey,restoreIdentity} from './artist-identity-navigation.js';
 import {indexingPanel,mountIndexing} from './indexing-ui.js';
 import {mountAdminCenter,closeAdminCenter,tagEditorRefreshRequested} from './admin-center.js';
 import {openMemberManagement} from './member-management.js';
@@ -64,9 +65,21 @@ const catalogRequests=createCatalogRequests();
 let pendingCatalogState=null,lastCatalogState=null;
 function catalogState(){if(!pendingCatalogState)pendingCatalogState=api('/v2/state').then(state=>{lastCatalogState=state;return state;}).finally(()=>{pendingCatalogState=null;});return pendingCatalogState;}
 const artistIndex=createArtistIndex((params,signal)=>api('/v2/albums?'+params,{signal}));
+const identityNav=createIdentityNavigation({get:api,enabled:W19_UI_ENABLED});
+let artistIdentity=null,identityIntent=0;
 async function catalog(params,onFirst){
- const key=params.toString();
- return catalogRequests.run(key,async signal=>{
+ const target=artistIdentity;
+ const key=params.toString(),requestKey=target?key+'|'+selectionKey(target):key;
+ return catalogRequests.run(requestKey,async signal=>{
+  if(W19_UI_ENABLED){
+   if(params.get('view')==='artists')return identityNav.list(Object.fromEntries(params),signal);
+   if(params.get('view')==='library'&&params.get('artist')){
+    if(target)return identityNav.albums(target,Object.fromEntries(params),signal);
+    const resolved=await identityNav.fromName(params.get('artist'),signal);
+    if(signal.aborted)throw signal.reason||Error('조회 취소');
+    if(resolved.kind==='choices'){showIdentityChoices(resolved);throw Error('동명이인 아티스트를 선택하세요.');}
+   }
+  }else if(target)throw Error('신원별 조회가 비활성화되어 있습니다.');
   if(params.get('view')==='artists'){
    // An index restored from browser storage is safe only after the current
    // Catalog revision is checked; do not fetch 24 pages unnecessarily.
@@ -159,13 +172,13 @@ function bindCovers(root){root.querySelectorAll('.cover img').forEach(img=>{
  if(img.dataset.memberCover)loadMemberImage(img,albumCoverUrl(img.dataset.memberCover,revision)).catch(failed);
  if(img.complete&&img.naturalWidth)img.onload();else box.classList.add('cover-loading');
 });}
-function navigationState(){return navigationSnapshot({view,page,artist,letter,category,artistGroup,search:$('#search').value,genre:$('#genre').value,format:$('#format').value,sort:$('#sort').value,seed:randomSeed,chart:top100Folder,album:activeAlbumId,panel:activePanel});}
+function navigationState(){return navigationSnapshot({view,page,artist,artistIdentity,letter,category,artistGroup,search:$('#search').value,genre:$('#genre').value,format:$('#format').value,sort:$('#sort').value,seed:randomSeed,chart:top100Folder,album:activeAlbumId,panel:activePanel});}
 async function applyNavigation(value){
  const state=navigationSnapshot(value),request=++navigationGeneration;
  clearTimeout(searchTimer);activePanel='';closeAlbumPage();
  const personal=$('#personal-dialog');if(personal?.open)personal.close();
  const dialog=$('#dialog');if(dialog?.open)dialog.close();
- view=state.view;page=state.page;artist=state.artist;letter=state.letter;category=state.category;artistGroup=artistWorkMode(state.artistGroup);top100Folder=state.chart;
+ view=state.view;page=state.page;artist=state.artist;artistIdentity=restoreIdentity(state.artistIdentity,artist,view);letter=state.letter;category=state.category;artistGroup=artistWorkMode(state.artistGroup);top100Folder=state.chart;
  if(state.seed){randomSeed=state.seed;try{sessionStorage.setItem('vinyl-random-seed',randomSeed);}catch{}}
  for(const key of ['search','genre','format','sort'])$('#'+key).value=state[key];
  if(!$('#sort').value)$('#sort').value='artist';
@@ -173,7 +186,7 @@ async function applyNavigation(value){
  if(state.album)await detail(state.album,null,'play',true);
  if(state.panel==='playlist'&&isApprovedMember()&&request===navigationGeneration){activePanel='playlist';await originalPlaylistClick?.();}
 }
-function savePage(){try{sessionStorage.setItem('vinyl-page-v1',JSON.stringify({view,page,artist,letter,category,artistGroup,search:$('#search').value,genre:$('#genre').value,format:$('#format').value,sort:$('#sort').value}));}catch{}}
+function savePage(){try{sessionStorage.setItem('vinyl-page-v1',JSON.stringify({view,page,artist,artistIdentity,letter,category,artistGroup,search:$('#search').value,genre:$('#genre').value,format:$('#format').value,sort:$('#sort').value}));}catch{}}
 // Keep Random100 mobile labels passive; desktop reuses the shared Catalog router.
 function randomCatalogLabel(kind,value,label){
  if(!label)return '';
@@ -181,14 +194,31 @@ function randomCatalogLabel(kind,value,label){
  if(!validCatalogTarget(kind,value))return `<span title="${text}">${text}</span>`;
  return `<span class="random-catalog-label" title="${text}">${catalogLink(kind,value,label,{trusted:true})}<span class="random-mobile-label">${text}</span></span>`;
 }
-function browseArtist(catalogArtist){
+function showIdentityChoices(resolved){
+ if(!resolved.options.length){toast('선택할 아티스트가 없습니다.');return;}
+ modal('동명이인 아티스트 선택',resolved.options.map((t,i)=>'<p><button type="button" data-w19-choice="'+i+'">'+esc(t.name)+' · '+esc(t.qualifier)+'</button></p>').join(''));
+ $('#dialog-content').querySelectorAll('[data-w19-choice]').forEach(b=>b.onclick=()=>{const target=resolved.options[Number(b.dataset.w19Choice)];if(!target)return;$('#dialog').close();void browseArtist(target);});
+}
+async function browseArtist(input,albumId=null){
+ if(!W19_UI_ENABLED)return selectArtist(input,null);
+ const intent=++identityIntent,at=generation;
+ try{
+  const target=typeof input==='string'?(albumId?await identityNav.fromAlbum(albumId,input):await identityNav.fromName(input)):readHistory(input);
+  if(intent!==identityIntent||at!==generation)return;
+  if(target.kind==='choices'){showIdentityChoices(target);return;}
+  if(target.kind==='review'){toast('아티스트 신원 확인이 필요합니다.');return;}
+  return selectArtist(target.name,target.kind==='split'?target:null);
+ }catch(error){if(intent===identityIntent&&at===generation)toast(error.message);}
+}
+function selectArtist(catalogArtist,target){
  // The catalog's exact artist value is the existing /v2/albums artist filter key.
  if(typeof catalogArtist!=='string'||!catalogArtist.trim()){toast('아티스트 연결 정보를 확인할 수 없습니다.');return;}
  // Keep the detail over the previous (possibly Today's Albums) list until the destination is ready.
  const transition=pendingArtistTransition||{origin:navigationState()};
  pendingArtistTransition=transition;
  clearTimeout(searchTimer);catalogRequests.cancel();
- prefetchArtistPortrait(catalogArtist);
+ if(!target)prefetchArtistPortrait(catalogArtist);
+ artistIdentity=target;lastArtistCategoryCounts=null;
  artist=catalogArtist;letter=category=artistGroup='';view='library';page=1;
  for(const id of ['search','genre','format'])$('#'+id).value='';
  $('#sort').value='year';
@@ -198,7 +228,7 @@ function restorePage(){try{
  const saved=JSON.parse(sessionStorage.getItem('vinyl-page-v1')||'null');
  if(!saved||!['home','library','artists','random','top100','review','duplicates'].includes(saved.view))return;
  view=saved.view;page=Number.isSafeInteger(saved.page)&&saved.page>0?saved.page:1;
- artist=typeof saved.artist==='string'?saved.artist:'';letter=letters.includes(saved.letter)?saved.letter:'';category=categories.includes(saved.category)?saved.category:'';artistGroup=artist&&view==='library'?artistWorkMode(saved.artistGroup):'';
+ artist=typeof saved.artist==='string'?saved.artist:'';artistIdentity=restoreIdentity(saved.artistIdentity,artist,view);letter=letters.includes(saved.letter)?saved.letter:'';category=categories.includes(saved.category)?saved.category:'';artistGroup=artist&&view==='library'?artistWorkMode(saved.artistGroup):'';
  for(const id of ['search','genre','format','sort'])if(typeof saved[id]==='string')$('#'+id).value=saved[id];
  if(!$('#sort').value)$('#sort').value='artist';
 }catch{}}
@@ -297,13 +327,13 @@ async function render(resetScroll=false,fromHistory=false,artistTransition=null)
    html+=`<div class="artist-index-heading"><div class="artist-index-summary"><h1>Artist</h1><p>${result.total.toLocaleString()}명의 아티스트 · ${page} / ${Math.max(1,Math.ceil(result.total/result.size))} 페이지</p></div><div data-artist-gallery-tools></div></div>`;
    html+=`<div class="artist-index"><button data-letter="">전체</button>${letters.map(l=>`<button data-letter="${esc(l)}" aria-pressed="${l===letter}">${esc(l)}</button>`).join('')}</div>`;
    html+='<div data-artist-gallery-list>';
-   let previous='';for(const a of result.items){if(a.initial!==previous){if(previous)html+='</ul></section>';html+=`<section class="artist-section"><h2>${esc(a.initial)}</h2><ul>`;previous=a.initial;}
-    html+=`<li><button class="artist-link" data-index-artist="${esc(a.name)}">${esc(a.name)}</button><span>${a.count}개 앨범</span><span class="artist-genre">${esc(a.genre)}</span>${repo.admin?`<button data-genre="${esc(a.name)}">장르 수정</button>`:''}</li>`;}
+   let previous='';for(const [rowIndex,a] of result.items.entries()){if(a.initial!==previous){if(previous)html+='</ul></section>';html+=`<section class="artist-section"><h2>${esc(a.initial)}</h2><ul>`;previous=a.initial;}
+    html+=`<li><button class="artist-link" ${a.identityTarget?.kind==='split'?`data-w19-row="${rowIndex}"`:`data-index-artist="${esc(a.name)}"`}>${esc(a.name)}${a.identityTarget?.kind==='split'?`<small class="w19-qualifier">${esc(a.identityTarget.qualifier)}</small>`:''}</button><span>${a.count}개 앨범</span><span class="artist-genre">${esc(a.genre)}</span>${repo.admin&&a.identityTarget?.kind!=='split'?`<button data-genre="${esc(a.name)}">장르 수정</button>`:''}</li>`;}
    if(previous)html+='</ul></section>';
    html+='</div>';
   }else{
    if(view==='duplicates')html+='<p class="hint">아티스트와 제목이 같은 비교 후보입니다. 동일 음원으로 확정한 결과가 아닙니다.</p>';
-   html+=`<div class="grid">${result.items.map(a=>`<article class="album${isArtistAlbumList?' artist-discography-album':''}"><button class="album-open" data-open="${esc(a.id)}" aria-label="${esc(a.title)} 상세">${cover(a)}<h3 title="${esc(a.title)}">${esc(a.title)}</h3></button>${isArtistAlbumList&&artistHomeHidesArtist(a,artist)?'':`<button class="artist-name album-artist-link" data-index-artist="${esc(a.artist)}" aria-label="${esc(a.artist)} 전체 앨범 보기">${esc(a.artist)}</button>`}<div class="album-info-row"><span>${esc(albumReleaseDate(a)||'연도 미확인')}</span><span>${esc(catalogTypeLabel(a.category))}</span></div><div class="album-info-row"><span class="album-card-genre" title="${esc(a.genre||'미분류')}">${esc(a.genre||'미분류')}</span><span class="album-card-quality">${esc(formatLabel(a))}</span></div>${workActive&&isArtistAlbumList?artistWorkMemberMarkup(a,{esc,formatLabel,catalogTypeLabel}):''}</article>`).join('')}</div>`;
+   html+=`<div class="grid">${result.items.map(a=>`<article class="album${isArtistAlbumList?' artist-discography-album':''}"><button class="album-open" data-open="${esc(a.id)}" aria-label="${esc(a.title)} 상세">${cover(a)}<h3 title="${esc(a.title)}">${esc(a.title)}</h3></button>${isArtistAlbumList&&artistHomeHidesArtist(a,artist)?'':`<button class="artist-name album-artist-link" data-w19-album="${esc(a.id)}" data-index-artist="${esc(a.artist)}" aria-label="${esc(a.artist)} 전체 앨범 보기">${esc(a.artist)}</button>`}<div class="album-info-row"><span>${esc(albumReleaseDate(a)||'연도 미확인')}</span><span>${esc(catalogTypeLabel(a.category))}</span></div><div class="album-info-row"><span class="album-card-genre" title="${esc(a.genre||'미분류')}">${esc(a.genre||'미분류')}</span><span class="album-card-quality">${esc(formatLabel(a))}</span></div>${workActive&&isArtistAlbumList?artistWorkMemberMarkup(a,{esc,formatLabel,catalogTypeLabel}):''}</article>`).join('')}</div>`;
   }
   if(!result.items.length)html+='<p class="empty">해당 목록이 없습니다. 색인 상태 또는 검색 조건을 확인하세요.</p>';
   // Commit view styles with their content to keep the old grid stable while loading.
@@ -328,12 +358,13 @@ async function render(resetScroll=false,fromHistory=false,artistTransition=null)
    });
   }
   if(artist&&view==='library'){
-   const profileArtist=artist,homeHost=$('#artist-home-host');
+   const profileArtist=artist,profileIdentity=artistIdentity,homeHost=$('#artist-home-host');
    const categoryNav=$('#content [data-artist-category-counts]'),categoryNotice=$('#content .artist-category-unmapped');
-   if(lastArtistCategoryCounts?.name!==profileArtist)lastArtistCategoryCounts=null;
+   if(profileIdentity)lastArtistCategoryCounts=artistCategoryCounts(result.identityInfo,profileArtist);
+    else if(lastArtistCategoryCounts?.name!==profileArtist)lastArtistCategoryCounts=null;
    paintArtistCategoryCounts(categoryNav,categoryNotice,lastArtistCategoryCounts);
-   void mountArtistHome(homeHost,{name:profileArtist,albums:result.items,total:lastArtistCategoryCounts?.total??(workActive?result.holdings_total:result.total),canManage:()=>repo.admin&&isApprovedMember(),onArtist:browseArtist,photoManagement:repo.admin&&isApprovedMember()?artistProfileManager:null,loadArtistInfo:async()=>{try{const r=await api('/v2/albums?'+new URLSearchParams({view:'artists',artist:profileArtist,page:'1'}));const row=r.items?.find(row=>row.name===profileArtist);if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=artistCategoryCounts(row,profileArtist);paintArtistCategoryCounts(categoryNav,categoryNotice,lastArtistCategoryCounts);}return row;}catch(e){if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=null;paintArtistCategoryCounts(categoryNav,categoryNotice,null);}throw e;}}});
-   if(repo.admin&&isApprovedMember()&&!artistProfileManager.enabled())void artistProfileManager.verify().then(ok=>{
+   void mountArtistHome(homeHost,{name:profileArtist,identityContext:profileIdentity,albums:result.items,total:lastArtistCategoryCounts?.total??(workActive?result.holdings_total:result.total),canManage:()=>repo.admin&&isApprovedMember(),onArtist:browseArtist,photoManagement:!profileIdentity&&repo.admin&&isApprovedMember()?artistProfileManager:null,loadArtistInfo:async()=>{if(profileIdentity)return result.identityInfo;try{const r=await api('/v2/albums?'+new URLSearchParams({view:'artists',artist:profileArtist,page:'1'}));const row=r.items?.find(row=>row.name===profileArtist);if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=artistCategoryCounts(row,profileArtist);paintArtistCategoryCounts(categoryNav,categoryNotice,lastArtistCategoryCounts);}return row;}catch(e){if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=null;paintArtistCategoryCounts(categoryNav,categoryNotice,null);}throw e;}}});
+   if(!profileIdentity&&repo.admin&&isApprovedMember()&&!artistProfileManager.enabled())void artistProfileManager.verify().then(ok=>{
     if(!ok||token!==generation||view!=='library'||artist!==profileArtist||!homeHost.isConnected)return;
     const column=homeHost.querySelector('.artist-portrait-column');
     if(!column||column.querySelector('.vr-ae-manage'))return;
@@ -359,7 +390,8 @@ async function render(resetScroll=false,fromHistory=false,artistTransition=null)
   bindRandomTrackActions($('#content'),{isMobile:()=>window.matchMedia('(max-width:740px)').matches,play:b=>{void (async()=>{try{const album=await api('/v2/album?id='+encodeURIComponent(b.dataset.searchPlay));await playItem(describeTrack(album,Number(b.dataset.songIndex)));const p=getPlayer();if(p.failure)toast(p.message||'음원 재생을 시작하지 못했습니다.');}catch(error){toast(error.message);}})();},queue:b=>{const item=randomQueueItems.find(t=>t.album_id===b.dataset.searchPlay&&t.index===Number(b.dataset.songIndex));if(!item){toast('곡 정보를 불러오지 못했습니다. 목록을 새로고침해 주세요.');return;}const player=getPlayer();player.add([item]);toast(`대기열에 추가했습니다. (${player.items.length}곡)`);}});
   $('#content').querySelectorAll('[data-search-play]:not([data-random-track])').forEach(b=>b.onclick=action(async()=>{const album=await api('/v2/album?id='+encodeURIComponent(b.dataset.searchPlay));await playItem(describeTrack(album,Number(b.dataset.songIndex)));}));
   $('#content').querySelectorAll('[data-open]').forEach(b=>b.onclick=action(()=>detail(b.dataset.open)));
-  $('#content').querySelectorAll('[data-index-artist]').forEach(b=>b.onclick=()=>browseArtist(b.dataset.indexArtist));
+  $('#content').querySelectorAll('[data-w19-row]').forEach(b=>b.onclick=()=>browseArtist(result.items[Number(b.dataset.w19Row)].identityTarget));
+   $('#content').querySelectorAll('[data-index-artist]').forEach(b=>b.onclick=()=>browseArtist(b.dataset.indexArtist,b.dataset.w19Album||null));
   $('#content').querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{category=b.dataset.category;page=1;render(true);});
    $('#content').querySelectorAll('[data-artist-group]').forEach(b=>b.onclick=()=>{const next=artistWorkMode(b.dataset.artistGroup);if(next!==artistGroup){artistGroup=next;page=1;render(true);}});
    const artistSort=$('#content [data-artist-sort]');if(artistSort)artistSort.onchange=()=>{$('#sort').value=artistHomeSort(artistSort.value);page=1;render(true);};
@@ -378,7 +410,7 @@ async function render(resetScroll=false,fromHistory=false,artistTransition=null)
   if(artistTransition&&pendingArtistTransition===artistTransition){
    const origin=artistTransition.origin;
    pendingArtistTransition=null;
-   view=origin.view;page=origin.page;artist=origin.artist;letter=origin.letter;category=origin.category;artistGroup=artistWorkMode(origin.artistGroup);activePanel=origin.panel;
+   view=origin.view;page=origin.page;artist=origin.artist;artistIdentity=restoreIdentity(origin.artistIdentity,artist,view);letter=origin.letter;category=origin.category;artistGroup=artistWorkMode(origin.artistGroup);activePanel=origin.panel;
    for(const id of ['search','genre','format','sort'])$('#'+id).value=origin[id];
    savePage();
   }else $('#notice').textContent='목록을 조회하지 못했습니다. 메뉴를 다시 선택해 주세요.';
@@ -396,7 +428,7 @@ async function detail(id,playIndex=null,trackAction='play',fromHistory=false){
  albumPageLayout(`<div class="detail-top">${cover(a)}<div><p class="album-eyebrow">ALBUM ARCHIVE</p><p>${typeof a.artist==='string'&&a.artist.trim()?`<button type="button" class="album-artist-detail-link" data-detail-artist aria-label="${esc(a.artist)} 전체 앨범 보기">${esc(a.artist)}</button>`:esc(a.artist)}</p><h2>${esc(a.title)}</h2>${albumFacts(a)}${a.missing?'<p class="error">색인된 파일을 찾을 수 없습니다. 폴더 색인을 실행해 주세요.</p>':''}<div class="album-share-actions"><button type="button" data-album-share>공유</button></div>${repo.admin?'<div class="actions"><button id="edit-index">정보 수정</button><button id="tag-edit-index">태그 수정</button><button id="review-index">확인 상태 변경</button></div>':''}</div></div>${mediaPanel(repo.admin)}<h3>트랙 · ${(a.tracks||[]).length}개</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>곡명</th><th>길이</th><th>형식</th><th>가사</th>${isApprovedMember()?'<th>재생</th><th>대기열</th><th>목록</th><th>다운로드</th>':''}</tr></thead><tbody>${trackLayout.rows.map(({track:t,index:i,disc,number,header})=>`${header?`<tr class="album-disc-heading"><td colspan="${isApprovedMember()?9:5}" style="border-top:1px solid #e6e0d6;font-weight:400;font-size:12px;padding:10px 8px 5px">CD${disc}</td></tr>`:''}<tr><td>${esc(number)}</td><td class="album-track-title" title="${esc(t.title||t.filename)}"><span class="desktop-track-title">${esc(t.title||t.filename)}</span><div class="mobile-track-line"><span class="guest-track-title">${esc(t.title||t.filename)}</span><button type="button" class="mobile-track-title-play" data-mobile-track-play="${i}" aria-label="${esc(t.title||t.filename)} 재생">${esc(t.title||t.filename)}</button><details class="mobile-track-more"><summary aria-label="${esc(t.title||t.filename)} 추가 기능">⋯</summary><div class="mobile-track-menu"><button type="button" data-mobile-track-action="lyrics" aria-label="가사 보기" data-mobile-track-index="${i}">가사 보기</button><button type="button" data-mobile-track-action="play" aria-label="재생" data-mobile-track-index="${i}">재생</button><button type="button" data-mobile-track-action="queue" aria-label="대기열에 추가" data-mobile-track-index="${i}">대기열에 추가</button><button type="button" data-mobile-track-action="playlist" aria-label="플레이리스트에 저장" data-mobile-track-index="${i}">플레이리스트에 저장</button><button type="button" data-mobile-track-action="download" aria-label="받기" data-mobile-track-index="${i}">받기</button></div></details></div><span class="mobile-track-meta">${t.duration?Math.floor(t.duration/60)+':'+String(Math.floor(t.duration%60)).padStart(2,'0'):'—'} · ${esc(formatLabel(t,a))}</span></td><td>${t.duration?Math.floor(t.duration/60)+':'+String(Math.floor(t.duration%60)).padStart(2,'0'):'—'}</td><td>${esc(formatLabel(t,a))}</td>${trackActions(i,isApprovedMember())}</tr>`).join('')}</tbody></table></div>${repo.admin?`<h3>출처와 부속 자료</h3><pre>${esc(JSON.stringify(a.sources||[],null,2))}</pre><details><summary>스캔 원본 정보</summary><pre>${esc(JSON.stringify(a.raw_tags||{},null,2))}</pre></details><div class="actions"><a target="_blank" rel="noopener" href="https://www.discogs.com/search/?q=${encodeURIComponent(a.artist+' '+a.title)}&type=release">발매 정보 찾기 ↗</a><button id="hide-index" class="danger">서재에서 숨기기</button></div><section class="album-admin-records"><h3>개인 기록</h3><p>${esc(a.notes||'메모 없음')}</p><h3>보관 위치</h3><p class="path">${esc(a.relative_path)}</p></section>`:''}`);
  bindCovers(albumPage);bindMedia(repo,a,trackLayout.rows.map(row=>row.index),isApprovedMember());attachArtwork(albumPage,a.id);bindAlbumShare(albumPage,a);
  disposeAlbumAiStatus=mountAlbumAiStatus({container:albumPage.querySelector('.detail-top .cover'),albumId:a.id,api,canManage:()=>repo.admin&&isApprovedMember()});
- const artistLink=albumPage.querySelector('[data-detail-artist]');if(artistLink)artistLink.onclick=()=>browseArtist(a.artist);
+ const artistLink=albumPage.querySelector('[data-detail-artist]');if(artistLink)artistLink.onclick=()=>browseArtist(a.artist,a.id);
  pendingSharedAlbumId='';
  activeAlbumId=a.id;refreshCatalogNavigation();activePanel='';if(!fromHistory)navigation?.record(navigationState());
  // Mobile controls delegate to existing desktop actions; playback logic remains shared.
@@ -485,7 +517,7 @@ async function indexing(){
 }
 
 $('#genre').innerHTML='<option value="">모든 장르</option>'+GENRES.map(g=>`<option>${esc(g)}</option>`).join('');
-$('#search').oninput=()=>{catalogRequests.cancel();generation++;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(view!=='artists'){view='library';artist=letter=category=artistGroup='';}else{letter='';}page=1;render(true);},250);};
+$('#search').oninput=()=>{catalogRequests.cancel();generation++;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(view!=='artists'){view='library';artistIdentity=null;artist=letter=category=artistGroup='';}else{letter='';}page=1;render(true);},250);};
 for(const id of ['genre','format','sort'])$('#'+id).onchange=()=>{page=1;render(true);};
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{
  // Keep album detail visible while the Album list is prepared; otherwise the
@@ -493,10 +525,10 @@ document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{
  // Reuse the destination-ready transition already used by artist navigation.
  const transition=albumPage&&b.dataset.view==='library'?{origin:navigationState()}:null;
  if(transition)pendingArtistTransition=transition;else closeAlbumPage();
- clearTimeout(searchTimer);view=b.dataset.view;artist=letter=category=artistGroup='';$('#search').value='';page=1;
+ clearTimeout(searchTimer);view=b.dataset.view;artistIdentity=null;artist=letter=category=artistGroup='';$('#search').value='';page=1;
  void render(true,false,transition);
 });
-$('.brand').onclick=e=>{e.preventDefault();closeAlbumPage();clearTimeout(searchTimer);view='home';artist=letter=category=artistGroup='';page=1;for(const id of ['search','genre','format'])$('#'+id).value='';$('#sort').value='artist';$('#dialog').close();render(true);};
+$('.brand').onclick=e=>{e.preventDefault();closeAlbumPage();clearTimeout(searchTimer);view='home';artistIdentity=null;artist=letter=category=artistGroup='';page=1;for(const id of ['search','genre','format'])$('#'+id).value='';$('#sort').value='artist';$('#dialog').close();render(true);};
 async function openAdminCenter(albumToEdit=null){
  repo.requireAdmin();if(!isApprovedMember())throw Error('승인된 관리자만 사용할 수 있습니다.');
  const initialTagAlbum=albumToEdit?.id?{id:albumToEdit.id,title:albumToEdit.title,artist:albumToEdit.artist,date:albumToEdit.original_year||albumToEdit.release_year||'',relative_path:albumToEdit.relative_path}:null;
