@@ -28,7 +28,7 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
     if(mode==='grid'){shown=0;render(true);}
   }
   function createCard(artist,index){
-    let entry=profileFor(profiles,artist.key);
+    let entry=artist.identityTarget?.kind==='split'?null:profileFor(profiles,artist.key);
     const card=document.createElement('article');card.className='vr-ae-card';
     const portrait=document.createElement('button');portrait.type='button';portrait.className='vr-ae-card-image';
     portrait.setAttribute('aria-label',entry?`${artist.name} 사진 확대`:`${artist.name} 아티스트 홈`);
@@ -54,7 +54,7 @@ export function mountArtistIndexGallery({toolbarTarget,listTarget,artists=[],man
     name.addEventListener('click',()=>openArtist(artist));
     const meta=document.createElement('span');meta.className='vr-ae-card-meta';
     meta.textContent=[artist.genre,artist.albumCount===null?'':`${artist.albumCount.toLocaleString('ko-KR')}개 앨범`].filter(Boolean).join(' · ');
-    card.append(portrait,name,meta);
+    card.append(portrait,name);if(artist.identityTarget?.kind==='split'){const qualifier=document.createElement('small');qualifier.className='w19-qualifier';qualifier.textContent=artist.identityTarget.qualifier;card.append(qualifier);}card.append(meta);
     return card;
   }
   function makePlaceholder(){const i=document.createElement('span');i.className='vr-ae-placeholder-icon';i.textContent='♫';i.setAttribute('aria-hidden','true');return i;}
