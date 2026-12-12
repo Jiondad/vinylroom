@@ -21,10 +21,10 @@ export function mountArtistGallery(content,rows,openArtist,management=null){
  indexController=mountArtistIndexGallery({
   toolbarTarget:content.querySelector('[data-artist-gallery-tools]'),
   listTarget:content.querySelector('[data-artist-gallery-list]'),
-  artists:rows.map(a=>({key:a.name,name:a.name,albumCount:a.count,genre:a.genre})),
+  artists:rows.map(a=>({key:a.identityTarget?.kind==='split'?JSON.stringify([a.identityTarget.catalog_key,a.identityTarget.master_artist_id]):a.name,name:a.name,albumCount:a.count,genre:a.genre,...(a.identityTarget?.kind==='split'?{identityTarget:a.identityTarget}:{})})),
   manifestUrl:ARTIST_MANIFEST,assetBaseUrl:ARTIST_ASSETS,initialView:indexView,
   // Exact Catalog display name uses the existing navigation handler unchanged.
-  openArtist:a=>openArtist(a.name),pageSize:Math.max(1,rows.length),
+  openArtist:a=>openArtist(a.identityTarget||a.name),pageSize:Math.max(1,rows.length),
   isAdmin:()=>Boolean(management?.enabled()),onManage:management?.open||null
  });
  return indexController;
