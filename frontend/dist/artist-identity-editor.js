@@ -162,6 +162,25 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
    field.append(list,q,btn('검색',async()=>{if(locked())return;try{lock(true);const r=await get('identity-target-search',{...selector(target),q:q.value.trim()});check(Array.isArray(r.items),'검색 응답 오류');found=r.items.filter(x=>id(x.id)&&typeof x.name==='string');results.replaceChildren(option('','선택'),...found.map(x=>option(x.id,x.name+' · '+x.id)));}catch(e){note(e.message);}finally{if(live())lock(false);}}),results,btn('연결 추가',()=>{const r=found.find(x=>x.id===results.value);if(!r||rows.some(x=>x.target_id===r.id))return;rows.push({name:r.name,target_id:r.id,roles:'',status:'current',periods:[],label:''});profileDirty=true;draw();}),btn('관계 저장',()=>save(relation,rows.map(r=>relation==='members'?{target_id:r.target_id,roles:r.roles,status:r.status,periods:r.periods}:{target_id:r.target_id,label:r.label}))));
    panel.append(field);draw();
   }
+  // W19 selective restore: only the server-provided, same-UUID event summaries.
+  const history=Array.isArray(p.restore_history)?p.restore_history.filter(v=>Number.isSafeInteger(v.seq)&&v.seq>0):[];
+  if(history.length){
+   const recovery=el('fieldset');recovery.append(el('legend','이전 프로필 선택 복원'));
+   const versions=el('select');versions.setAttribute('aria-label','복원할 프로필 버전');
+   versions.append(option('','이전 버전 선택'),...history.map(v=>option(String(v.seq),'#'+v.seq+' · '+(v.introduction_excerpt||'소개 없음')+' · '+(v.photo_available?'사진 있음':'사진 없음')+' · 멤버 '+v.members_count+' · 관련 '+v.related_count)));
+   recovery.append(versions);
+   const fields=new Map();
+   for(const [key,name] of [['introduction','소개'],['artist_kind','유형'],['members','멤버'],['related_artists','관련 아티스트'],['photo','사진']]){
+    const box=el('input');box.type='checkbox';fields.set(key,box);recovery.append(label(name,box));
+   }
+   recovery.append(btn('선택 복원',()=>{
+    if(locked())return;
+    const seq=Number(versions.value),selected=[...fields].filter(([,box])=>box.checked).map(([key])=>key);
+    if(!history.some(v=>v.seq===seq)||!selected.length){note('이전 버전과 복원할 항목을 선택하세요.');return;}
+    if(window.confirm('선택한 항목만 이전 버전으로 복원합니다. 현재 이력과 앨범 배정은 보존됩니다.'))save('restore_fields',{seq,fields:selected});
+   }));
+   panel.append(recovery);
+  }
   content.replaceChildren(panel);
   if(p.writable!==true)for(const n of panel.querySelectorAll('button,input,select,textarea'))n.dataset.fixed='1';
   lock(false);
