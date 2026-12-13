@@ -434,7 +434,7 @@ export function mountIdentityOverview({container,api,canManage,openIdentitySplit
   if(key){const g=validateGroup(d.detail);if(g.key!==key)throw Error('그룹 조회 범위 변경');if(g.state==='ready'&&(g.album_page!==albumPage||g.album_page_size!==50||!Array.isArray(g.albums)||g.albums.length>50||g.albums.some(a=>!text(a.album_id)||!Object.hasOwn(reasons,a.reason))))throw Error('앨범 조회 응답 형식 오류');}
   return d;
  }
- function nav(current,last,go){const n=node('div');n.className='vr-admin-section-head';const prev=button('이전',()=>go(current-1)),next=button('다음',()=>go(current+1));prev.disabled=current<=1;next.disabled=current>=last||current>=10000;n.append(prev,node('span',`${current} / ${last} 페이지`),next);return n;}
+ function nav(current,last,go){const n=node('div');n.className='vr-admin-section-head';const prev=button('이전',()=>go(current-1)),next=button('다음',()=>go(current+1));prev.disabled=current<=1;next.disabled=current>=last||current>=10000;n.append(prev,node('span',`${current} / ${last} 페이지`),next);n.hidden=current===1&&last===1;return n;}
  function metric(host,label,value){const item=node('div');item.append(node('span',label),node('strong',value));host.append(item);}
  function draw(d){
   body.replaceChildren();const metrics=node('div');metrics.className='vr-admin-metrics';metric(metrics,'분리 그룹',d.group_count);metric(metrics,'과거 세대 그룹',d.stale_group_count);body.append(metrics);
@@ -444,7 +444,7 @@ export function mountIdentityOverview({container,api,canManage,openIdentitySplit
    const card=node('article');card.className='vr-admin-caution';const h=node('div');h.className='vr-admin-section-head';h.append(node('h3',g.name));
    if(g.state==='ready')h.append(button('상세 조회',()=>{key=g.key;albumPage=1;void load();}));card.append(h);
    if(g.state!=='ready')card.append(node('p','신원 상태 확인 필요 · 배정 편집 보류'));
-   else{card.append(node('p',`전체 ${g.total}장 · 확정 ${g.assigned}장 · 확인 필요 ${g.pending}장`));for(const i of g.identities)card.append(node('p',`${i.qualifier} · ${i.albums}장`));}
+   else{card.append(node('p',`전체 ${g.total}장 · 확정 ${g.assigned}장 · 확인 필요 ${g.pending}장`));const line=node('div');line.className='vr-w20-identity-line';for(const i of g.identities)line.append(node('span',`${i.qualifier} · ${i.albums}장`));card.append(line);}
    body.append(card);
   }
   body.append(nav(page,Math.max(1,Math.ceil(d.group_count/20)),n=>{page=n;key=null;albumPage=1;void load();}));
@@ -495,7 +495,7 @@ export function mountIdentityWorkerStatus({container,api,canManage}){
   if(d.stale)content.append(node('p','2시간 이상 상태가 갱신되지 않았거나 시각이 불일치합니다. 제어는 차단됩니다.'));
   if(!d.groups.length)content.append(node('p','등록된 외부 ID 규칙이 없습니다.'));
   const labels={ready:'실행 가능',paused:'중지',hold:'보류',unknown:'상태 미확인'};
-  for(const g of d.groups){const card=node('article');card.className='vr-admin-caution';card.append(node('h4',g.key+' · '+labels[g.status]));
+  for(const g of d.groups){const card=node('article');card.className='vr-admin-caution vr-w20-worker-group';card.append(node('h4',g.key+' · '+labels[g.status]));
    for(const r of g.rules)card.append(node('p',r.qualifier+' · '+r.source+' ID '+r.provider_artist_id+' · 근거 '+r.seed_count+'장'));
    card.append(node('p',g.pending===null?'대기 집계 없음':`최근 실행 전 미배정 ${g.pending}장 · 처리 가능 ${g.due}장 · 재시도 보류 ${g.deferred}장`));
    const b=btn(g.paused?'자동 배정 재개 요청':'자동 배정 중지 요청',()=>void requestControl(g,b));b.disabled=d.stale;card.append(b);content.append(card);
