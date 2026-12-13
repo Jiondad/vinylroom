@@ -122,7 +122,37 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
     void send(url('identity-split-apply',{catalog_key:p.key}),body,r=>{validatePreview(r,name,p.key);splitDirty=false;state=r;drawSplit(r);onSaved('split',r);}).catch(e=>note(e.message));
    }catch(e){note(e.message);}});
    if(!writable)save.dataset.fixed='1';
-   edit.append(groups,albums,save);
+   edit.append(groups);
+   // Historical assignments are only a draft; the ordinary CAS save stays authoritative.
+   const history=Array.isArray(p.assignment_history)?p.assignment_history.filter(v=>id(v.operation_id)&&v.assignments&&typeof v.assignments==='object'&&!Array.isArray(v.assignments)):[];
+   if(history.length){
+    const recovery=el('fieldset');recovery.append(el('legend','이전 앨범 배정 불러오기'));
+    const versions=el('select');versions.setAttribute('aria-label','이전 앨범 배정 버전');
+    versions.append(option('','이력 선택'),...history.map((v,i)=>option(v.operation_id,'이전 배정 '+(i+1)+' · '+v.operation_id.slice(0,8))));
+    const choices=el('div');let picked=new Map(),values=new Map();
+    const refresh=()=>{
+     choices.replaceChildren();picked=new Map();values=new Map();
+     const v=history.find(x=>x.operation_id===versions.value);if(!v)return;
+     for(const a of p.albums){
+      if(!Object.hasOwn(v.assignments,a.id))continue;
+      const dest=v.assignments[a.id],identity=identities.find(x=>x.id===dest&&!x.create);
+      if(dest!==null&&!identity)continue;
+      if(Object.hasOwn(assignments,a.id)&&assignments[a.id]===dest)continue;
+      const box=el('input');box.type='checkbox';picked.set(a.id,box);values.set(a.id,dest);
+      choices.append(label((a.title||a.id)+' → '+(identity?.qualifier||'미확정'),box));
+     }
+     if(!picked.size)choices.append(el('p','현재 초안과 다른 복원 가능 배정이 없습니다.'));
+    };
+    versions.onchange=refresh;
+    recovery.append(versions,choices,btn('선택 배정을 초안에 반영',()=>{
+     const selected=[...picked].filter(([,box])=>box.checked);
+     if(!selected.length){note('복원할 앨범을 선택하세요.');return;}
+     for(const [aid] of selected)assignments[aid]=values.get(aid);
+     splitDirty=true;render();note('선택한 배정을 초안에 반영했습니다. 분리 저장 전에는 운영 데이터가 변경되지 않습니다.');
+    }));
+    edit.append(recovery);
+   }
+   edit.append(albums,save);
    // Read-only preview is non-editable, except the separate navigation buttons.
    if(!writable)for(const n of edit.querySelectorAll('button,input,select'))n.dataset.fixed='1';
    lock(false);
