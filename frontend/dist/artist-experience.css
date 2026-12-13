@@ -183,3 +183,6 @@
 /* W19 only: distinguish same-name identities without altering other artist typography. */
 .artist-link .w19-qualifier{display:block;font-size:11px;font-weight:400;opacity:.75;line-height:1.35}
 .artist-home .w19-qualifier,.vr-ae-card .w19-qualifier{font-size:12px;font-weight:400;opacity:.8;margin:0;line-height:1.35}
+
+/* W19 scoped editor */
+.w19-editor{display:grid;gap:10px}.w19-editor fieldset{min-width:0;margin:10px 0;padding:10px;border:1px solid #dedad2}.w19-editor-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,1fr);align-items:center;gap:8px;margin:8px 0}.w19-editor-row small{display:block;overflow-wrap:anywhere;font-size:11px;opacity:.75}.w19-editor label{display:grid;gap:4px;margin:8px 0}.w19-editor input,.w19-editor select,.w19-editor textarea{max-width:100%;min-width:0}.w19-editor [role=status]{overflow-wrap:anywhere}
