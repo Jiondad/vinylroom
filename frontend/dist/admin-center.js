@@ -496,7 +496,7 @@ export function mountIdentityWorkerStatus({container,api,canManage}){
   if(d.stale)content.append(node('p','2시간 이상 상태가 갱신되지 않았거나 시각이 불일치합니다. 제어는 차단됩니다.'));
   if(!d.groups.length)content.append(node('p','등록된 외부 ID 규칙이 없습니다.'));
   const labels={ready:'실행 가능',paused:'중지',hold:'보류',unknown:'상태 미확인'};
-  for(const g of d.groups){const card=node('article');card.className='vr-admin-caution vr-w20-worker-group';card.append(node('h4',g.key+' · '+labels[g.status]));
+  for(const g of d.groups){const card=node('article');card.className='vr-admin-caution vr-w20-worker-group';card.append(node('h4',g.key+' · '+labels[g.status]));if(['cross','musicbrainz','discogs'].includes(g.route))card.append(node('p',({cross:'교차 확인 · 활성화 계약 등록',musicbrainz:'MusicBrainz 단독 · 활성화 계약 등록',discogs:'Discogs 단독'})[g.route]));
    for(const r of g.rules)card.append(node('p',r.qualifier+' · '+r.source+' ID '+r.provider_artist_id+' · 근거 '+r.seed_count+'장'));
    card.append(node('p',g.pending===null?'대기 집계 없음':`최근 실행 전 미배정 ${g.pending}장 · 처리 가능 ${g.due}장 · 재시도 보류 ${g.deferred}장`));
    const b=btn(g.paused?'자동 배정 재개 요청':'자동 배정 중지 요청',()=>void requestControl(g,b));b.disabled=d.stale;card.append(b);content.append(card);
@@ -522,22 +522,25 @@ export function mountIdentityEnrollment({container,api,canManage}){
  const statusBtn=button('수집 결과 조회',()=>void readStatus());
  const submit=button('Discogs 조회 요청',()=>void request());submit.disabled=true;
  const who=node('select');who.setAttribute('aria-label','내부 신원');const picks=node('div');let selected=new Set();
+ const source=node('select');source.setAttribute('aria-label','신뢰 출처');for(const [v,label] of [['discogs','Discogs'],['musicbrainz','MusicBrainz · 검토 전용']]){const o=node('option',label);o.value=v;source.append(o);}
+ source.onchange=()=>{seq++;ctl?.abort();selected.clear();picks.replaceChildren();result.replaceChildren();msg.textContent='';ready=false;submit.textContent=source.value==='musicbrainz'?'MusicBrainz 조회 요청':'Discogs 조회 요청';enable();};
+ const mb=()=>source.value==='musicbrainz';
  function enable(){submit.disabled=!live()||posting||!ready||!scope||selected.size!==2;}
- function setGroup(g,generation){seq++;ctl?.abort();scope=g?.state==='ready'&&safeId(generation)?{g,generation}:null;who.replaceChildren();picks.replaceChildren();selected.clear();ready=false;form.replaceChildren();
-  if(!scope){form.append(node('p','분리 그룹에서 상세 조회를 선택하세요.'),statusBtn);enable();return;}
+ function setGroup(g,generation){seq++;ctl?.abort();scope=g?.state==='ready'&&safeId(generation)?{g,generation}:null;who.replaceChildren();picks.replaceChildren();selected.clear();ready=false;result.replaceChildren();form.replaceChildren();
+  if(!scope){form.append(node('p','분리 그룹에서 상세 조회를 선택하세요.'),source,statusBtn);enable();return;}
   const empty=node('option','내부 신원 선택');empty.value='';who.append(empty);
   for(const i of g.identities){if(!safeId(i.artist_id))continue;const o=node('option',i.qualifier+' · '+i.albums+'장');o.value=i.artist_id;who.append(o);}
-  const line=node('div');line.className='vr-admin-section-head';line.append(who,button('대표 앨범 조회',()=>void readSeeds()),statusBtn);form.append(line,picks,submit);enable();
+  const line=node('div');line.className='vr-admin-section-head';line.append(source,who,button('대표 앨범 조회',()=>void readSeeds()),statusBtn);form.append(line,picks,submit);enable();
  }
- who.onchange=()=>{seq++;ctl?.abort();selected.clear();picks.replaceChildren();ready=false;enable();};
+ who.onchange=()=>{seq++;ctl?.abort();selected.clear();picks.replaceChildren();result.replaceChildren();ready=false;enable();};
  async function readSeeds(){if(!live()||posting||!scope||!safeId(who.value))return;const id=who.value,g=scope.g,gen=scope.generation;const n=++seq;ctl?.abort();ctl=new AbortController();selected.clear();ready=false;picks.replaceChildren();enable();msg.textContent='대표 앨범 조회 중…';
   try{const d=await api('/v2/artist-profiles/identity-enrollment-seeds?'+new URLSearchParams({generation:gen,key:g.key,artist_id:id}),{admin:true,signal:ctl.signal});if(!live()||n!==seq)return;if(d?.state!=='W20_ENROLLMENT_SEEDS'||d.generation!==gen||d.key!==g.key||d.artist_id!==id||!Array.isArray(d.seeds)||d.seeds.length>500||d.seeds.some(a=>!safeId(a.id)||typeof a.title!=='string'||!natural(a.track_count)))throw Error('대표 앨범 응답 오류');
    const hint=node('p','관리자 확정 앨범 중 2장을 선택하세요. (10곡 이상)');picks.append(hint);for(const a of d.seeds){const label=node('label');label.style.display='flex';label.style.alignItems='center';label.style.gap='6px';const c=node('input');c.type='checkbox';c.onchange=()=>{if(c.checked&&selected.size===2){c.checked=false;return;}if(c.checked)selected.add(a.id);else selected.delete(a.id);enable();};label.append(c,node('span',a.title+' · '+a.track_count+'곡'));picks.append(label);}ready=true;msg.textContent=d.seeds.length<2?'적격 대표 앨범이 2장 미만입니다.':'';enable();
   }catch(e){if(live()&&n===seq)msg.textContent='대표 앨범 조회 실패 · '+(e.message||'연결 확인');}
  }
- async function request(){if(!live()||posting||!ready||!scope||selected.size!==2||!safeId(who.value))return;if(!window.confirm('선택한 대표 앨범 2장의 Discogs 증거 조회를 요청할까요? 규칙은 자동 승인되지 않습니다.'))return;
-  posting=true;enable();const body={generation:scope.generation,key:scope.g.key,artist_id:who.value,seed_ids:[...selected],confirm_discogs_lookup:true};
-  try{const d=await api('/v2/artist-profiles/identity-enrollment-request',{admin:true,body});if(!live())return;if(d?.state!=='W20_ENROLLMENT_QUEUED'||!(/^[0-9a-f]{32}$/).test(d.operation_id))throw Error('접수 결과 확인 필요');msg.textContent='요청 접수 · 기존 자동 배정 우선, 예약 실행 후 수집 결과를 조회하세요.';ready=false;}
+ async function request(){if(!live()||posting||!ready||!scope||selected.size!==2||!safeId(who.value))return;if(!window.confirm('선택한 대표 앨범 2장의 '+(mb()?'MusicBrainz':'Discogs')+' 증거 조회를 요청할까요? 규칙은 자동 승인되지 않습니다.'))return;
+  posting=true;enable();const isMB=mb(),n=seq;const body={generation:scope.generation,key:scope.g.key,artist_id:who.value,seed_ids:[...selected],[isMB?'confirm_musicbrainz_lookup':'confirm_discogs_lookup']:true};
+  try{const d=await api('/v2/artist-profiles/'+(isMB?'identity-mb-review-request':'identity-enrollment-request'),{admin:true,body});if(!live()||n!==seq)return;if(d?.state!==(isMB?'W20_MB_REVIEW_QUEUED':'W20_ENROLLMENT_QUEUED')||!(/^[0-9a-f]{32}$/).test(d.operation_id))throw Error('접수 결과 확인 필요');msg.textContent='요청 접수 · 기존 자동 배정 우선, 예약 실행 후 수집 결과를 조회하세요.';ready=false;}
   catch(e){if(live())msg.textContent='요청 결과 확인 필요 · '+(e.message||'수집 결과 조회');}
   finally{posting=false;enable();}
  }
@@ -548,7 +551,31 @@ export function mountIdentityEnrollment({container,api,canManage}){
   catch(e){if(live())msg.textContent='승인 결과 확인 필요 · '+(e.message||'수집 결과 조회');}
   finally{posting=false;enable();}
  }
- async function readStatus(){if(!live()||statusBusy||posting)return;statusBusy=true;statusBtn.disabled=true;try{const d=await api('/v2/artist-profiles/identity-enrollment-status',{admin:true});if(!live())return;result.replaceChildren();if(d.queued)result.append(node('p','증거 수집 요청 대기 중'));if(d.approval_queued)result.append(node('p','승인 요청 대기 중'));
+ async function approveMB(d,b){if(!live()||posting||statusBusy||b.disabled||!mb())return;
+  if(!window.confirm('MusicBrainz 신원 근거를 검토 승인할까요? 자동 배정은 활성화되지 않습니다.'))return;
+  const n=seq,j=d.job;posting=true;b.disabled=true;enable();
+  try{const r=await api('/v2/artist-profiles/identity-mb-review-approve',{admin:true,body:{candidate_operation_id:j.operation_id,review_sha256:d.review_sha256,provider_artist_id:j.review.provider_artist_id,confirm_preview_approval:true}});if(!live()||n!==seq)return;if(r?.state!=='W20_MB_REVIEW_QUEUED'||r.active!==false||!(/^[0-9a-f]{32}$/).test(r.operation_id))throw Error('승인 접수 확인 필요');msg.textContent='검토 승인 요청 접수 · 자동 배정 비활성';}
+  catch(e){if(live()&&n===seq)msg.textContent='검토 승인 결과 확인 필요 · '+(e.message||'수집 결과 조회');}finally{posting=false;enable();}
+ }
+ function drawMB(d){
+  if(d?.state!=='W20_MB_REVIEW_SNAPSHOT'||d.active!==false||typeof d.stale!=='boolean'||typeof d.queued!=='boolean')throw Error('MusicBrainz 검토 응답 오류');
+  result.append(node('p','MusicBrainz · 증거 검토 (검토 승인만으로 자동 배정되지 않음)'));
+  if(d.stale)result.append(node('p','예약 상태가 오래됐습니다. 요청은 차단됩니다.'));
+  if(d.queued)result.append(node('p','검토 요청 대기 중'));
+  if(d.event==='request_hold')result.append(node('p','최근 요청 보류 · 상태와 입력을 확인하세요.'));
+  const j=d.job;if(!j){result.append(node('p','아직 수집 결과가 없습니다.'));return;}
+  if(j.active!==false||j.assignment_submitted!==false||!['collecting','review','hold','preview_approved'].includes(j.state)||!natural(j.collected)||j.collected>2||!Array.isArray(j.tries)||j.tries.length!==2||!j.tries.every(natural))throw Error('검토 상태 응답 오류');
+  result.append(node('p',String(j.scope?.key||'')+' · '+({collecting:'수집 진행',review:'검토 대기',hold:'보류',preview_approved:'검토 승인 완료'}[j.state])+' · '+j.collected+'/2장 · 시도 '+j.tries.join(' / ')));
+  if(j.state==='collecting'&&Number.isFinite(j.next_due))result.append(node('p','다음 가능 시각: '+new Date(j.next_due*1000).toLocaleString('ko-KR')));
+  if(j.reason)result.append(node('p','보류 사유: '+String(j.reason)));
+  if(j.state==='review'||j.state==='preview_approved'){
+   const r=j.review;if(!r||r.source!=='musicbrainz'||!safeId(r.provider_artist_id)||!Array.isArray(r.seed_proofs)||r.seed_proofs.length!==2)throw Error('MusicBrainz 근거 응답 오류');
+   result.append(node('h4',String(r.qualifier)),node('p','Artist MBID '+r.provider_artist_id));
+   for(const p of r.seed_proofs)result.append(node('p',String(p.source_title)+' · '+String(p.source_year)+' · '+String(p.track_match?.ordered_matches)+' / '+String(p.track_match?.catalog_count)+'곡 순서 일치'),node('p','Release Group '+String(p.group_id)));
+   if(j.state==='review'){const b=button('MusicBrainz 검토 승인 요청',()=>void approveMB(d,b));b.disabled=d.stale||d.queued||!(/^[0-9a-f]{64}$/).test(d.review_sha256||'')||!(/^[0-9a-f]{32}$/).test(j.operation_id||'')||!scope||j.scope?.generation!==scope.generation||j.scope?.key!==scope.g.key||j.scope?.artist_id!==who.value;result.append(b);if(b.disabled)result.append(node('p','현재 그룹·신원 선택 및 후보 유효기간을 확인하세요.'));}
+  }
+ }
+ async function readStatus(){if(!live()||statusBusy||posting)return;statusBusy=true;statusBtn.disabled=true;const n=seq,isMB=mb();try{const d=await api('/v2/artist-profiles/'+(isMB?'identity-mb-review-status':'identity-enrollment-status'),{admin:true});if(!live()||n!==seq)return;result.replaceChildren();if(isMB){drawMB(d);return;}if(d.queued)result.append(node('p','증거 수집 요청 대기 중'));if(d.approval_queued)result.append(node('p','승인 요청 대기 중'));
    if(d.state==='W20_ENROLLMENT_IDLE')result.append(node('p','아직 수집 결과가 없습니다.'));
    else if(d.state==='W20_ENROLLMENT_PROCESSING')result.append(node('p','증거 수집 중 · 승인되지 않음'));
    else if(d.state==='W20_ENROLLMENT_APPROVING')result.append(node('p','승인 검증 중 · 등록 결과 미확인'));
