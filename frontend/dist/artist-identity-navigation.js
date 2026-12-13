@@ -1,6 +1,7 @@
 /** W19 navigation adapter, based on qualified W19-05 candidate.
  * Explicit opt-in; no legacy fallback for a known split. */
-export const W19_UI_ENABLED=false;
+export let W19_UI_ENABLED=false;
+export function setIdentityMode(mode){W19_UI_ENABLED=mode==='ready';}
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hash=/^[0-9a-f]{64}$/;
 const exactText=(value,max=250)=>typeof value==='string'&&value.trim()&&value.length<=max&&!/[\u0000-\u001f]/.test(value);
@@ -31,7 +32,8 @@ export function restoreIdentity(value,name,view){
 export function createIdentityNavigation({get,enabled=false}){
  check(typeof get==='function','catalog_get_required');
  const fetch=(params,signal)=>get('/v2/albums?'+new URLSearchParams(params),{signal});
- const requireEnabled=()=>check(enabled===true,'w19_not_enabled');
+ const active=()=>typeof enabled==='function'?enabled()===true:enabled===true;
+ const requireEnabled=()=>check(active(),'w19_not_enabled');
  async function directory(target,signal){
   requireEnabled();const raw=await fetch({w19:'directory',...(target.kind==='split'?{catalog_key:target.catalog_key}:{artist:target.name})},signal);
   if(raw?.state==='LEGACY_UNSPLIT'){check(target.kind==='legacy','split_scope_changed');return {kind:'legacy',name:target.name};}
@@ -49,9 +51,9 @@ export function createIdentityNavigation({get,enabled=false}){
   check(new Set(items.map(r=>selectionKey(r.identityTarget))).size===items.length,'duplicate_identity');
   return {...raw,items};
  }
- async function fromName(name,signal){const target=targetForRow({name});if(!enabled)return target;return directory(target,signal);}
+ async function fromName(name,signal){const target=targetForRow({name});if(!active())return target;return directory(target,signal);}
  async function fromAlbum(id,name,signal){
-  const legacy=targetForRow({name});if(!enabled)return legacy;check(validId(id),'invalid_album');
+  const legacy=targetForRow({name});if(!active())return legacy;check(validId(id),'invalid_album');
   const r=await fetch({w19:'resolve',album_id:id},signal);
   if(r?.state==='LEGACY_UNSPLIT')return legacy;
   if(r?.state==='IDENTITY_REVIEW_REQUIRED')return {kind:'review',name,album_id:id};
