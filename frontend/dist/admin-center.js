@@ -423,6 +423,7 @@ export function mountIdentityOverview({container,api,canManage,openIdentitySplit
  const head=node('div');head.className='vr-admin-section-head';const title=node('div');title.append(node('h2','동명이인 관리'),node('p','분리 그룹과 미배정 앨범을 조회하고 기존 분리 편집기로 이동합니다.'));head.append(title,button('새로고침',()=>void load()));
  const status=node('p');status.setAttribute('role','status');const body=node('div');const workerHost=node('section');workerHost.className='vr-admin-caution';container.replaceChildren(head,status,body,workerHost);
  const workerPanel=mountIdentityWorkerStatus({container:workerHost,api,canManage:live});
+ const enrollmentHost=node('section');enrollmentHost.className='vr-admin-caution';container.append(enrollmentHost);const enrollmentPanel=mountIdentityEnrollment({container:enrollmentHost,api,canManage:live});
  function validateGroup(g){
   if(!g||!text(g.key)||!text(g.name)||!['ready','review_required'].includes(g.state))throw Error('그룹 응답 형식 오류');
   if(g.state==='ready'&&(![g.total,g.assigned,g.pending].every(natural)||g.total!==g.assigned+g.pending||!Array.isArray(g.identities)||g.identities.some(i=>!text(i.artist_id)||!text(i.qualifier)||!natural(i.albums))||g.identities.reduce((n,i)=>n+i.albums,0)!==g.assigned||!g.reasons||Object.keys(reasons).some(k=>!natural(g.reasons[k]))||Object.keys(reasons).reduce((n,k)=>n+g.reasons[k],0)!==g.pending))throw Error('배정 집계 응답 형식 오류');
@@ -437,7 +438,7 @@ export function mountIdentityOverview({container,api,canManage,openIdentitySplit
  function nav(current,last,go){const n=node('div');n.className='vr-admin-section-head';const prev=button('이전',()=>go(current-1)),next=button('다음',()=>go(current+1));prev.disabled=current<=1;next.disabled=current>=last||current>=10000;n.append(prev,node('span',`${current} / ${last} 페이지`),next);n.hidden=current===1&&last===1;return n;}
  function metric(host,label,value){const item=node('div');item.append(node('span',label),node('strong',value));host.append(item);}
  function draw(d){
-  body.replaceChildren();const metrics=node('div');metrics.className='vr-admin-metrics';metric(metrics,'분리 그룹',d.group_count);metric(metrics,'과거 세대 그룹',d.stale_group_count);body.append(metrics);
+  body.replaceChildren();enrollmentPanel.setGroup(key?d.detail:null,d.generation);const metrics=node('div');metrics.className='vr-admin-metrics';metric(metrics,'분리 그룹',d.group_count);metric(metrics,'과거 세대 그룹',d.stale_group_count);body.append(metrics);
   if(d.stale_group_count)body.append(node('p','과거 세대 그룹은 현재 배정 대상에서 제외됩니다.'));
   if(!d.groups.length)body.append(node('p','현재 페이지에 분리 그룹이 없습니다.'));
   for(const g of d.groups){
@@ -458,12 +459,12 @@ export function mountIdentityOverview({container,api,canManage,openIdentitySplit
   section.append(nav(albumPage,Math.max(1,Math.ceil(g.pending/50)),n=>{albumPage=n;void load();}));body.append(section);
  }
  async function load(){
-  if(!live())return;const seq=++serial;controller?.abort();const req=new AbortController();controller=req;busy=true;body.replaceChildren();status.textContent='조회 중…';const timer=setTimeout(()=>req.abort(),20000);
+  if(!live())return;const seq=++serial;controller?.abort();const req=new AbortController();controller=req;busy=true;enrollmentPanel.setGroup(null,null);body.replaceChildren();status.textContent='조회 중…';const timer=setTimeout(()=>req.abort(),20000);
   try{const query=new URLSearchParams({page:String(page)});if(key){query.set('catalog_key',key);query.set('album_page',String(albumPage));}const d=await api('/v2/artist-profiles/identity-overview?'+query,{admin:true,signal:req.signal});if(!live()||seq!==serial)return;validate(d);if(generation&&generation!==d.generation&&key){generation=d.generation;key=null;albumPage=1;page=1;return void load();}generation=d.generation;draw(d);status.textContent='';}
   catch(e){if(live()&&seq===serial)status.textContent='동명이인 조회 실패: '+(e.name==='AbortError'?'응답 시간 초과':e.message||'연결 확인 필요')+' · 새로고침으로 재조회하세요.';}
   finally{clearTimeout(timer);if(seq===serial)busy=false;}
  }
- void load();return {dispose(){disposed=true;serial++;controller?.abort();workerPanel.dispose();container.replaceChildren();}};
+ void load();return {dispose(){disposed=true;serial++;controller?.abort();workerPanel.dispose();enrollmentPanel.dispose();container.replaceChildren();}};
 }
 
 // W20-D3: bridge status and queued controls only; raw evidence stays on NAS host.
@@ -507,4 +508,55 @@ export function mountIdentityWorkerStatus({container,api,canManage}){
  }
  async function load(){if(!live()||busy)return;const n=++seq;controller?.abort();controller=new AbortController();const signal=controller.signal;content.replaceChildren();status.textContent='규칙 상태 조회 중…';try{const d=validate(await api('/v2/artist-profiles/identity-worker-status',{admin:true,signal}));if(!live()||n!==seq)return;draw(d);status.textContent='';}catch(e){if(live()&&n===seq)status.textContent='규칙 상태 조회 실패 · '+(e.message||'연결 확인 필요');}}
  void load();return {dispose(){dead=true;seq++;controller?.abort();container.replaceChildren();}};
+}
+
+// E3: separate evidence collection and explicit queued approval.
+export function mountIdentityEnrollment({container,api,canManage}){
+ const node=(t,s)=>{const e=document.createElement(t);if(s!==undefined)e.textContent=String(s);return e;};
+ const button=(s,fn)=>{const b=node('button',s);b.type='button';b.onclick=fn;return b;};
+ const details=node('details');details.append(node('summary','신규 외부 ID 규칙 · 증거 수집'));const form=node('div'),msg=node('p'),result=node('div');msg.setAttribute('role','status');details.append(form,msg,result);container.replaceChildren(details);
+ let scope=null,dead=false,seq=0,ctl=null,posting=false,statusBusy=false,ready=false;
+ const live=()=>!dead&&container.isConnected&&canManage();
+ const safeId=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
+ const natural=x=>Number.isSafeInteger(x)&&x>=0;
+ const statusBtn=button('수집 결과 조회',()=>void readStatus());
+ const submit=button('Discogs 조회 요청',()=>void request());submit.disabled=true;
+ const who=node('select');who.setAttribute('aria-label','내부 신원');const picks=node('div');let selected=new Set();
+ function enable(){submit.disabled=!live()||posting||!ready||!scope||selected.size!==2;}
+ function setGroup(g,generation){seq++;ctl?.abort();scope=g?.state==='ready'&&safeId(generation)?{g,generation}:null;who.replaceChildren();picks.replaceChildren();selected.clear();ready=false;form.replaceChildren();
+  if(!scope){form.append(node('p','분리 그룹에서 상세 조회를 선택하세요.'),statusBtn);enable();return;}
+  const empty=node('option','내부 신원 선택');empty.value='';who.append(empty);
+  for(const i of g.identities){if(!safeId(i.artist_id))continue;const o=node('option',i.qualifier+' · '+i.albums+'장');o.value=i.artist_id;who.append(o);}
+  const line=node('div');line.className='vr-admin-section-head';line.append(who,button('대표 앨범 조회',()=>void readSeeds()),statusBtn);form.append(line,picks,submit);enable();
+ }
+ who.onchange=()=>{seq++;ctl?.abort();selected.clear();picks.replaceChildren();ready=false;enable();};
+ async function readSeeds(){if(!live()||posting||!scope||!safeId(who.value))return;const id=who.value,g=scope.g,gen=scope.generation;const n=++seq;ctl?.abort();ctl=new AbortController();selected.clear();ready=false;picks.replaceChildren();enable();msg.textContent='대표 앨범 조회 중…';
+  try{const d=await api('/v2/artist-profiles/identity-enrollment-seeds?'+new URLSearchParams({generation:gen,key:g.key,artist_id:id}),{admin:true,signal:ctl.signal});if(!live()||n!==seq)return;if(d?.state!=='W20_ENROLLMENT_SEEDS'||d.generation!==gen||d.key!==g.key||d.artist_id!==id||!Array.isArray(d.seeds)||d.seeds.length>500||d.seeds.some(a=>!safeId(a.id)||typeof a.title!=='string'||!natural(a.track_count)))throw Error('대표 앨범 응답 오류');
+   const hint=node('p','관리자 확정 앨범 중 2장을 선택하세요. (10곡 이상)');picks.append(hint);for(const a of d.seeds){const label=node('label');label.style.display='flex';label.style.alignItems='center';label.style.gap='6px';const c=node('input');c.type='checkbox';c.onchange=()=>{if(c.checked&&selected.size===2){c.checked=false;return;}if(c.checked)selected.add(a.id);else selected.delete(a.id);enable();};label.append(c,node('span',a.title+' · '+a.track_count+'곡'));picks.append(label);}ready=true;msg.textContent=d.seeds.length<2?'적격 대표 앨범이 2장 미만입니다.':'';enable();
+  }catch(e){if(live()&&n===seq)msg.textContent='대표 앨범 조회 실패 · '+(e.message||'연결 확인');}
+ }
+ async function request(){if(!live()||posting||!ready||!scope||selected.size!==2||!safeId(who.value))return;if(!window.confirm('선택한 대표 앨범 2장의 Discogs 증거 조회를 요청할까요? 규칙은 자동 승인되지 않습니다.'))return;
+  posting=true;enable();const body={generation:scope.generation,key:scope.g.key,artist_id:who.value,seed_ids:[...selected],confirm_discogs_lookup:true};
+  try{const d=await api('/v2/artist-profiles/identity-enrollment-request',{admin:true,body});if(!live())return;if(d?.state!=='W20_ENROLLMENT_QUEUED'||!(/^[0-9a-f]{32}$/).test(d.operation_id))throw Error('접수 결과 확인 필요');msg.textContent='요청 접수 · 기존 자동 배정 우선, 예약 실행 후 수집 결과를 조회하세요.';ready=false;}
+  catch(e){if(live())msg.textContent='요청 결과 확인 필요 · '+(e.message||'수집 결과 조회');}
+  finally{posting=false;enable();}
+ }
+ async function approve(d,b){if(!live()||posting||statusBusy||b.disabled)return;
+  if(!window.confirm('검토한 '+d.qualifier+' · Discogs ID '+d.provider_artist_id+' 규칙을 승인 요청할까요? 기존 앨범 배정은 변경하지 않습니다.'))return;
+  posting=true;b.disabled=true;enable();
+  try{const r=await api('/v2/artist-profiles/identity-enrollment-approve',{admin:true,body:{candidate_operation_id:d.operation_id,review_sha256:d.review_sha256,provider_artist_id:d.provider_artist_id,confirm_approval:true}});if(!live())return;if(r?.state!=='W20_ENROLLMENT_APPROVAL_QUEUED'||!(/^[0-9a-f]{32}$/).test(r.operation_id))throw Error('승인 접수 결과 확인 필요');msg.textContent='승인 요청 접수 · 예약 실행 후 결과 조회';}
+  catch(e){if(live())msg.textContent='승인 결과 확인 필요 · '+(e.message||'수집 결과 조회');}
+  finally{posting=false;enable();}
+ }
+ async function readStatus(){if(!live()||statusBusy||posting)return;statusBusy=true;statusBtn.disabled=true;try{const d=await api('/v2/artist-profiles/identity-enrollment-status',{admin:true});if(!live())return;result.replaceChildren();if(d.queued)result.append(node('p','증거 수집 요청 대기 중'));if(d.approval_queued)result.append(node('p','승인 요청 대기 중'));
+   if(d.state==='W20_ENROLLMENT_IDLE')result.append(node('p','아직 수집 결과가 없습니다.'));
+   else if(d.state==='W20_ENROLLMENT_PROCESSING')result.append(node('p','증거 수집 중 · 승인되지 않음'));
+   else if(d.state==='W20_ENROLLMENT_APPROVING')result.append(node('p','승인 검증 중 · 등록 결과 미확인'));
+   else if(d.state==='W20_ENROLLMENT_APPROVED'&&d.active===true)result.append(node('p','규칙 등록 완료 · '+String(d.qualifier)+' · Discogs ID '+String(d.provider_artist_id)+' · 실행 상태는 규칙 상태에서 확인하세요.'));
+   else if(d.state==='W20_ENROLLMENT_APPROVAL_HOLD')result.append(node('p','승인 보류 · 규칙 등록 여부 확인 필요 · '+String(d.reason||'확인 필요')));
+   else if(d.state==='W20_ENROLLMENT_HOLD')result.append(node('p','보류 · '+String(d.reason||'확인 필요')));
+   else if(d.state==='W20_ENROLLMENT_REVIEW'&&d.active===false&&Array.isArray(d.review)&&d.review.length===2){result.append(node('h4',String(d.key)+' · '+String(d.qualifier)),node('p','Discogs ID '+String(d.provider_artist_id)+' · 검토 후보 (미승인)'));for(const a of d.review)result.append(node('p',String(a.title)+' ↔ '+String(a.source_title)+' · Master '+String(a.master_id)+' · '+String(a.track_match?.ordered_matches)+' / '+String(a.track_match?.catalog_count)+'곡 순서 일치 · 공통 '+String(a.track_match?.common_matches)+'곡 / 외부 '+String(a.track_match?.source_count)+'곡 · '+String(a.source_year)+' · '+String(a.source_credit)));const approveBtn=button('검토한 규칙 승인 요청',()=>void approve(d,approveBtn));approveBtn.disabled=d.queued!==false||d.approval_queued!==false||!(/^[0-9a-f]{64}$/).test(d.review_sha256||'')||!(/^[0-9a-f]{32}$/).test(d.operation_id||'')||!(/^[1-9][0-9]{0,19}$/).test(d.provider_artist_id||'');result.append(approveBtn);if(approveBtn.disabled)result.append(node('p','다른 요청이 대기 중이거나 후보가 만료되었습니다.'));}
+   else throw Error('수집 상태 응답 오류');
+  }catch(e){if(live())msg.textContent='수집 상태 확인 실패 · '+(e.message||'연결 확인');}finally{statusBusy=false;if(live())statusBtn.disabled=false;}}
+ setGroup(null,null);return {setGroup,dispose(){dead=true;seq++;ctl?.abort();container.replaceChildren();}};
 }
