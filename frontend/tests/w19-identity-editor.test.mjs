@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {splitRequest,validatePreview,validateProfile} from '../dist/artist-identity-editor.js';
+const a='6f646aec-0cd1-5c92-be8d-97aec3f77e9e',b='12345678-1234-4234-8234-123456789abc',x='241faf34-e422-4621-bac3-22f6a51052d9',y='60efc545-ac2b-4011-84b4-3cb8d7b2576b',op='1f020d22-47b6-4905-975d-6a054efe1aa5',token='a'.repeat(64);
+const state={name:'John Williams',key:'john williams',token,legacy_owner:a,identities:[],assignments:[],albums:[{id:x,name:'John Williams',key:'john williams'},{id:y,name:'John Williams',key:'john williams'}],candidates:[]};
+const identities=[{id:a,qualifier:'Guitar',create:false},{id:b,qualifier:'Composer',create:true}];
+test('complete explicit assignment and null pending',()=>{const s=validatePreview(state,state.name);assert.deepEqual(splitRequest(s,identities,{[x]:a,[y]:null},op).assignments,{[x]:a,[y]:null});assert.throws(()=>splitRequest(s,identities,{[x]:a},op));assert.throws(()=>splitRequest(s,identities,{[x]:a,[y]:'wrong'},op));});
+test('existing identity and label cannot be dropped or altered',()=>{const s={...state,identities:[[a,'Guitar',state.name,0]]};assert.throws(()=>splitRequest(s,[{...identities[0],qualifier:'Other'},identities[1]],{[x]:a,[y]:b},op));assert.throws(()=>splitRequest(s,[{...identities[0],create:true},identities[1]],{[x]:a,[y]:b},op));});
+test('preview scope and redirected identity fail closed',()=>{assert.throws(()=>validatePreview(state,'Other'));assert.throws(()=>validatePreview({...state,identities:[[a,'Guitar',state.name,1]]},state.name));});
+test('private and public profile identity verification',()=>{const target={name:state.name,catalog_key:state.key,master_artist_id:a,qualifier:'Guitar'};const p={state:'W19_PROFILE',...target,introduction:'Guitar only',photo_available:false,artist_kind:'person',members:[],related_artists:[]};assert.equal(validateProfile(p,target),p);assert.throws(()=>validateProfile(p,target,true));assert.throws(()=>validateProfile({...p,master_artist_id:b},target));assert.equal(validateProfile({...p,token},target,true).token,token);});
