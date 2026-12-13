@@ -8,7 +8,7 @@ const base=NAS_URL+'/v2/artist-profiles/';
 const node=(tag,label)=>{const el=document.createElement(tag);if(label)el.textContent=label;return el;};
 
 export function createArtistProfileManager({allowed,token,onUpdated,onSplit=null}){
- let available=false,lastCheck=0,introAvailable=false,membersAvailable=false,relationshipAvailable=false,relationshipPhotosAvailable=false,masterRelationshipPhotosAvailable=false;
+ let splitAvailable=false,available=false,lastCheck=0,introAvailable=false,membersAvailable=false,relationshipAvailable=false,relationshipPhotosAvailable=false,masterRelationshipPhotosAvailable=false;
  async function request(path,{body=null}={}){
   if(!allowed())throw Error('관리자 권한이 필요합니다.');
   const access=await token();
@@ -19,10 +19,10 @@ export function createArtistProfileManager({allowed,token,onUpdated,onSplit=null
   return response.json();
  }
  async function verify(){
-  if(!allowed()){available=false;return false;}
+  if(!allowed()){available=false;splitAvailable=false;return false;}
   if(available&&Date.now()-lastCheck<30000)return true;
-  try{const data=await request('capabilities');available=data.enabled===true&&data.schema===1;introAvailable=data.introduction===true;membersAvailable=data.members===true&&data.artist_kind===true;relationshipAvailable=data.relationship_links===true;relationshipPhotosAvailable=data.relationship_photos===true;masterRelationshipPhotosAvailable=data.master_relationship_photos===true;lastCheck=Date.now();}
-  catch{available=false;}
+  try{const data=await request('capabilities');available=data.enabled===true&&data.schema===1;splitAvailable=data.w19_read===true&&data.w19_split_preview===true;introAvailable=data.introduction===true;membersAvailable=data.members===true&&data.artist_kind===true;relationshipAvailable=data.relationship_links===true;relationshipPhotosAvailable=data.relationship_photos===true;masterRelationshipPhotosAvailable=data.master_relationship_photos===true;lastCheck=Date.now();}
+  catch{available=false;splitAvailable=false;}
   return available;
  }
  async function open({artistKey,artistName}){
@@ -36,7 +36,7 @@ export function createArtistProfileManager({allowed,token,onUpdated,onSplit=null
   const heading=node('h2',artistName+' · 프로필 편집');
   const header=node('div');header.className='vr-ae-editor-header';
   const topClose=node('button','×');topClose.type='button';topClose.className='vr-ae-editor-close';topClose.setAttribute('aria-label','프로필 편집 닫기');header.append(heading,topClose);
-  if(typeof onSplit==='function'){const split=node('button','동명이인 분리');split.type='button';split.onclick=()=>{if(!allowed())return;close();if(!cover.isConnected)onSplit(artistName);};header.insertBefore(split,topClose);}
+  if(splitAvailable&&typeof onSplit==='function'){const split=node('button','동명이인 분리');split.type='button';split.onclick=()=>{if(!allowed())return;close();if(!cover.isConnected)onSplit(artistName);};header.insertBefore(split,topClose);}
   const message=node('p');message.className='vr-ae-editor-message';message.setAttribute('role','status');
   const fileLabel=node('label');
   const file=node('input');file.type='file';file.accept='image/jpeg,image/png,image/webp';fileLabel.append(file);
