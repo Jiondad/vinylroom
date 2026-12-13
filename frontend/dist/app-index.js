@@ -8,6 +8,7 @@ import {createArtistIndex} from './artist-index-policy.js';
 import {mountArtistHome} from './artist-home.js';
 import {mountArtistGallery,disposeArtistGallery,prefetchArtistPortrait} from './artist-gallery-integration.js';
 import {createArtistProfileManager} from './artist-profile-editor.js';
+import {mountIdentityEditor,validateProfile} from './artist-identity-editor.js';
 import {configureHeaderActions,refreshHeaderActions} from './header-actions.js';
 import {installCompactUI,polishAlbumHeader} from './ui-polish.js';
 import {albumShareRoute,albumHistoryPath,canReadAlbumMetadata,bindAlbumShare} from './album-share.js';
@@ -110,7 +111,7 @@ async function api(path,{admin=false,body,signal}={}){
 }
 const artistProfileManager=createArtistProfileManager({
  allowed:()=>repo.admin&&isApprovedMember(),token:currentMemberToken,
- onUpdated:()=>render(true)
+ onUpdated:()=>render(true),onSplit:W19_UI_ENABLED?name=>openIdentityEditor(name):null
 });
 bindCatalogLinks(document,{openAlbum:async id=>{closeAdminCenter();await detail(id);},openArtist:async name=>{closeAdminCenter();await browseArtist(name);},verifyArtist:async name=>{const r=await api('/v2/albums?'+new URLSearchParams({view:'artists',artist:name,page:'1'}));return r.total===1&&r.items?.length===1&&r.items[0].name===name&&r.items[0].count>0;},onError:toast});
 let albumPage=null;
@@ -159,6 +160,27 @@ function albumPageLayout(html){
  return section;
 }
 function modal(title,html){if($('#dialog').open)$('#dialog').close();$('#dialog-content').innerHTML=`<div class="modal-head"><h2>${esc(title)}</h2><button class="close" aria-label="닫기">×</button></div><div class="modal-body">${html}</div>`;$('.close').onclick=()=>$('#dialog').close();$('#dialog').showModal();$('#dialog').scrollTop=0;$('#dialog').querySelector('.modal-body').scrollTop=0;}
+let identityEditor=null;
+function openIdentityEditor(name,target=null){
+ if(!W19_UI_ENABLED||!repo.admin||!isApprovedMember())return;
+ if(identityEditor&&!identityEditor.canClose())return;
+ identityEditor?.dispose();identityEditor=null;
+ modal(name+' · '+(target?'독립 프로필 편집':'동명이인 분리'),'<div id="w19-editor-host"></div>');
+ const dialog=$('#dialog'),host=$('#w19-editor-host');
+ const allowed=()=>repo.admin&&isApprovedMember()&&dialog.open&&host.isConnected;
+ identityEditor=mountIdentityEditor(host,{name,target,request:api,allowed,onSaved:(kind,result)=>{
+  if(kind==='split'){
+   identityEditor?.dispose();identityEditor=null;dialog.close();artistIdentity=null;artist=letter=category=artistGroup='';view='artists';page=1;$('#search').value=name;void render(true);
+  }else{void render(true);}
+ }});
+ dialog.querySelector('.close').onclick=()=>{if(identityEditor?.canClose()){identityEditor.dispose();identityEditor=null;dialog.close();}};
+}
+$('#dialog').addEventListener('cancel',event=>{if(identityEditor&&!identityEditor.canClose())event.preventDefault();});
+$('#dialog').addEventListener('close',()=>{if($('#dialog').open)return;identityEditor?.dispose();identityEditor=null;});
+for(const event of ['vinyl-account-change','vinyl-approval-change'])window.addEventListener(event,()=>{if(identityEditor&&!(repo.admin&&isApprovedMember())){identityEditor.dispose();identityEditor=null;$('#dialog').close();}});
+const identityPublicPath=(target,op,extra={})=>'/v2/albums?'+new URLSearchParams({w19:op,catalog_key:target.catalog_key,master_artist_id:target.master_artist_id,...extra});
+async function loadIdentityPublicProfile(target){return validateProfile(await api(identityPublicPath(target,'profile')),target);}
+async function loadIdentityPhoto(target,variant){const r=await readRequest(NAS_URL+identityPublicPath(target,'profile-photo',{variant}),{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('사진 조회 실패');const blob=await r.blob();if(blob.type!=='image/webp'||blob.size>25000000)throw Error('사진 응답 오류');return blob;}
 let diagnosticsDispose=null;
 $('#dialog').addEventListener('close',()=>{diagnosticsDispose?.();diagnosticsDispose=null;});
 function openPlaybackDiagnostics(){if(!repo.admin||!isApprovedMember())return;modal('재생 진단 로그','<div id="playback-diagnostics-host"></div>');const host=$('#playback-diagnostics-host');diagnosticsDispose=mountPlaybackDiagnostics(host,{authorized:repo.admin&&isApprovedMember()});}
@@ -365,7 +387,7 @@ async function render(resetScroll=false,fromHistory=false,artistTransition=null)
    if(profileIdentity)lastArtistCategoryCounts=artistCategoryCounts(result.identityInfo,profileArtist);
     else if(lastArtistCategoryCounts?.name!==profileArtist)lastArtistCategoryCounts=null;
    paintArtistCategoryCounts(categoryNav,categoryNotice,lastArtistCategoryCounts);
-   void mountArtistHome(homeHost,{name:profileArtist,identityContext:profileIdentity,albums:result.items,total:lastArtistCategoryCounts?.total??(workActive?result.holdings_total:result.total),canManage:()=>repo.admin&&isApprovedMember(),onArtist:browseArtist,photoManagement:!profileIdentity&&repo.admin&&isApprovedMember()?artistProfileManager:null,loadArtistInfo:async()=>{if(profileIdentity)return result.identityInfo;try{const r=await api('/v2/albums?'+new URLSearchParams({view:'artists',artist:profileArtist,page:'1'}));const row=r.items?.find(row=>row.name===profileArtist);if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=artistCategoryCounts(row,profileArtist);paintArtistCategoryCounts(categoryNav,categoryNotice,lastArtistCategoryCounts);}return row;}catch(e){if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=null;paintArtistCategoryCounts(categoryNav,categoryNotice,null);}throw e;}}});
+   void mountArtistHome(homeHost,{name:profileArtist,identityContext:profileIdentity,loadIdentityProfile:profileIdentity?.master_artist_id&&profileIdentity.master_artist_id!=='unconfirmed'?()=>loadIdentityPublicProfile(profileIdentity):null,loadIdentityPhoto:profileIdentity?.master_artist_id&&profileIdentity.master_artist_id!=='unconfirmed'?variant=>loadIdentityPhoto(profileIdentity,variant):null,onIdentityEdit:W19_UI_ENABLED&&profileIdentity?()=>openIdentityEditor(profileArtist,profileIdentity):null,albums:result.items,total:lastArtistCategoryCounts?.total??(workActive?result.holdings_total:result.total),canManage:()=>repo.admin&&isApprovedMember(),onArtist:browseArtist,photoManagement:!profileIdentity&&repo.admin&&isApprovedMember()?artistProfileManager:null,loadArtistInfo:async()=>{if(profileIdentity)return result.identityInfo;try{const r=await api('/v2/albums?'+new URLSearchParams({view:'artists',artist:profileArtist,page:'1'}));const row=r.items?.find(row=>row.name===profileArtist);if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=artistCategoryCounts(row,profileArtist);paintArtistCategoryCounts(categoryNav,categoryNotice,lastArtistCategoryCounts);}return row;}catch(e){if(token===generation&&view==='library'&&artist===profileArtist&&homeHost.isConnected){lastArtistCategoryCounts=null;paintArtistCategoryCounts(categoryNav,categoryNotice,null);}throw e;}}});
    if(!profileIdentity&&repo.admin&&isApprovedMember()&&!artistProfileManager.enabled())void artistProfileManager.verify().then(ok=>{
     if(!ok||token!==generation||view!=='library'||artist!==profileArtist||!homeHost.isConnected)return;
     const column=homeHost.querySelector('.artist-portrait-column');
