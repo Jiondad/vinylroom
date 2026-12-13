@@ -42,10 +42,10 @@ export function tagEditorRefreshRequested(){try{return sessionStorage.getItem(AD
 function refreshAlbumSnapshot(){try{const v=JSON.parse(sessionStorage.getItem(TAG_VIEW_KEY)||'null');return v?.album&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v.album.id)&&typeof v.album.relative_path==='string'?v.album:null;}catch{return null;}}
 let dismissCurrent=null;
 export function closeAdminCenter(){dismissCurrent?.();}
-export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndexing,openPlaybackDiagnostics,api,letters=[],toast=()=>{},initialTagAlbum=null}={}){
+export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndexing,openPlaybackDiagnostics,openIdentitySplit,api,letters=[],toast=()=>{},initialTagAlbum=null}={}){
  if(!canManage?.())throw Error('승인된 관리자만 이용할 수 있습니다.');
  dismissCurrent?.();
- let identityPanel=null;
+ let identityPanel=null,overviewPanel=null;
  const page=document.createElement('section');page.id='vinyl-admin-center';page.className='vinyl-admin-page';if(initialTagAlbum?.id)page.classList.add('vr-tag-editor-from-album');
  page.setAttribute('aria-label','Vinyl Room Admin');
  page.innerHTML=`<div class="vr-admin-inner"><header class="vr-admin-header"><div class="vr-admin-heading"><button type="button" data-close aria-label="관리자센터 닫고 이전 화면으로 돌아가기">← 돌아가기</button><div><p>VINYL ROOM / ADMIN</p><h1>Admin</h1></div></div></header>
@@ -57,7 +57,9 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
   <button type="button" data-tab="catalog" aria-current="false"><strong>앨범 통계 관리</strong><small>소장 현황 · 변화 추이</small></button>
   <button type="button" data-tab="tag-editor" aria-current="false"><strong>Tag Editor</strong><small>NAS 태그 조회 · 변환 미리보기</small></button>
   <button type="button" data-tab="master-identity" aria-current="false"><strong>신원 연결</strong><small>미확정 아티스트 확인</small></button>
+  <button type="button" data-tab="identity-overview" aria-current="false"><strong>동명이인 관리</strong><small>분리 그룹 · 미배정 앨범</small></button>
  </nav>
+ <section data-pane="identity-overview" hidden><div data-identity-overview></div></section>
  <section data-pane="master-identity" hidden><div data-master-identity></div></section>
  <p class="vr-admin-status" role="status" aria-live="polite"></p>
  <section data-pane="tag-editor" hidden><div data-tag-editor></div></section>
@@ -162,17 +164,20 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
  let tagEditor=null;
  let closed=false,version=0,accountRevision=0,disposeProposals=null,disposePilotReport=null,summaryRequest=null,summaryTimer=null,summarySeen=false,summaryLive=false,operationsPanel=null,indexingPanelInstance=null,indexingRequest=null;const controller=new AbortController(),q=s=>page.querySelector(s);
  function notice(msg){if(!closed)q('.vr-admin-status').textContent=String(msg??'');}
- function close(){if(closed)return;identityPanel?.dispose();identityPanel=null;try{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}catch{}tagEditor?.dispose();tagEditor=null;closed=true;indexingPanelInstance?.dispose();indexingPanelInstance=null;operationsPanel?.close();clearTimeout(summaryTimer);document.removeEventListener('visibilitychange',onSummaryVisibility);disposePilotReport?.();disposePilotReport=null;version++;controller.abort();disposeProposals?.();editor?.close();editor?.remove();editor=null;page.remove();document.body.classList.remove('vinyl-admin-page-open');window.removeEventListener('vinyl-account-change',onAccount);window.removeEventListener('vinyl-approval-change',onAccount);window.removeEventListener('keydown',onKey);document.removeEventListener('click',onSidebar,true);if(dismissCurrent===close)dismissCurrent=null;}
+ function close(){if(closed)return;overviewPanel?.dispose();overviewPanel=null;identityPanel?.dispose();identityPanel=null;try{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}catch{}tagEditor?.dispose();tagEditor=null;closed=true;indexingPanelInstance?.dispose();indexingPanelInstance=null;operationsPanel?.close();clearTimeout(summaryTimer);document.removeEventListener('visibilitychange',onSummaryVisibility);disposePilotReport?.();disposePilotReport=null;version++;controller.abort();disposeProposals?.();editor?.close();editor?.remove();editor=null;page.remove();document.body.classList.remove('vinyl-admin-page-open');window.removeEventListener('vinyl-account-change',onAccount);window.removeEventListener('vinyl-approval-change',onAccount);window.removeEventListener('keydown',onKey);document.removeEventListener('click',onSidebar,true);if(dismissCurrent===close)dismissCurrent=null;}
  function onAccount(){
   accountRevision++;
   if(!canManage()){
    q('[data-tab="master-identity"]').hidden=true;q('[data-pane="master-identity"]').hidden=true;
+   q('[data-tab="identity-overview"]').hidden=true;q('[data-pane="identity-overview"]').hidden=true;overviewPanel?.dispose();overviewPanel=null;
    identityPanel?.dispose();identityPanel=null;
    tagEditor?.dispose();tagEditor=null;
    notice('관리자 인증을 확인해 주세요. 검토 화면은 유지되며 권한 확인 전 저장은 차단됩니다.');
    return;
   }
   q('[data-tab="master-identity"]').hidden=false;
+  q('[data-tab="identity-overview"]').hidden=false;
+  if(!overviewPanel&&q('[data-tab="identity-overview"]').getAttribute('aria-current')==='page'){q('[data-pane="identity-overview"]').hidden=false;overviewPanel=mountIdentityOverview({container:q('[data-identity-overview]'),api,canManage:()=>!closed&&canManage(),openIdentitySplit});}
   // Token refresh or a routine account notification must not remove an active editor.
   if(!tagEditor&&q('[data-tab="tag-editor"]')?.getAttribute('aria-current')==='page'){
    tagEditor=mountTagEditor({container:q('[data-tag-editor]'),api,canManage:()=>!closed&&canManage(),initialAlbum:initialTagAlbum});
@@ -182,7 +187,7 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
  function onKey(e){if(e.key==='Escape'&&page.isConnected){e.preventDefault();close();}}
  function onSidebar(e){if(e.target.closest('.sidebar #nav button, .sidebar .brand'))close();}
  function check(){if(!canManage()){notice('관리자 인증을 확인해 주세요. 검토 화면은 유지됩니다.');throw Error('관리자 인증 확인 전 요청할 수 없습니다.');}}
- function tab(t){check();page.classList.toggle('vr-master-identity-active',t==='master-identity');if(t!=='master-identity'){identityPanel?.dispose();identityPanel=null;}if(t==='master-identity'&&!identityPanel)identityPanel=mountMasterIdentity({container:q('[data-master-identity]'),canManage:()=>!closed&&canManage(),getAccessToken,base:NAS_URL+'/v2/artist-profiles/'});try{if(t==='tag-editor')sessionStorage.setItem(ADMIN_VIEW_KEY,'tag-editor');else{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}}catch{}if(t!=='tag-editor'){tagEditor?.dispose();tagEditor=null;}if(t==='tag-editor'&&!tagEditor)tagEditor=mountTagEditor({container:q('[data-tag-editor]'),api,canManage:()=>!closed&&canManage(),initialAlbum:initialTagAlbum||refreshAlbumSnapshot()});clearTimeout(summaryTimer);if(t!=='analysis'){disposePilotReport?.();disposePilotReport=null;}if(t!=='operations'){operationsPanel?.close();operationsPanel=null;}if(t!=='indexing'){indexingPanelInstance?.dispose();indexingPanelInstance=null;}q('.vr-preview-mode').hidden=t!=='members';for(const el of page.querySelectorAll('[data-pane]'))el.hidden=el.dataset.pane!==t;for(const b of page.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',String((b.dataset.tab===t||(t==='operations'&&b.dataset.tab==='analysis'))?'page':'false'));notice('');if(t==='analysis'&&!summarySeen)void readAiSummary();else if(t==='analysis'&&summaryLive)void readAiSummary();if(t==='operations'&&!operationsPanel)void openInlineOperations().catch(error=>notice(error?.message||'AI 작업 상태를 조회하지 못했습니다.'));if(t==='indexing'&&!indexingPanelInstance)void openInlineIndexing().catch(error=>notice(error?.message||'색인 관리 화면을 불러오지 못했습니다.'));if(t==='catalog')void catalog().catch(error=>{if(!closed)notice(error?.message||'카탈로그 상태를 조회하지 못했습니다.');});}
+ function tab(t){check();if(t!=='identity-overview'){overviewPanel?.dispose();overviewPanel=null;}if(t==='identity-overview'&&!overviewPanel)overviewPanel=mountIdentityOverview({container:q('[data-identity-overview]'),api,canManage:()=>!closed&&canManage(),openIdentitySplit});page.classList.toggle('vr-master-identity-active',t==='master-identity');if(t!=='master-identity'){identityPanel?.dispose();identityPanel=null;}if(t==='master-identity'&&!identityPanel)identityPanel=mountMasterIdentity({container:q('[data-master-identity]'),canManage:()=>!closed&&canManage(),getAccessToken,base:NAS_URL+'/v2/artist-profiles/'});try{if(t==='tag-editor')sessionStorage.setItem(ADMIN_VIEW_KEY,'tag-editor');else{sessionStorage.removeItem(ADMIN_VIEW_KEY);sessionStorage.removeItem(TAG_VIEW_KEY);}}catch{}if(t!=='tag-editor'){tagEditor?.dispose();tagEditor=null;}if(t==='tag-editor'&&!tagEditor)tagEditor=mountTagEditor({container:q('[data-tag-editor]'),api,canManage:()=>!closed&&canManage(),initialAlbum:initialTagAlbum||refreshAlbumSnapshot()});clearTimeout(summaryTimer);if(t!=='analysis'){disposePilotReport?.();disposePilotReport=null;}if(t!=='operations'){operationsPanel?.close();operationsPanel=null;}if(t!=='indexing'){indexingPanelInstance?.dispose();indexingPanelInstance=null;}q('.vr-preview-mode').hidden=t!=='members';for(const el of page.querySelectorAll('[data-pane]'))el.hidden=el.dataset.pane!==t;for(const b of page.querySelectorAll('[data-tab]'))b.setAttribute('aria-current',String((b.dataset.tab===t||(t==='operations'&&b.dataset.tab==='analysis'))?'page':'false'));notice('');if(t==='analysis'&&!summarySeen)void readAiSummary();else if(t==='analysis'&&summaryLive)void readAiSummary();if(t==='operations'&&!operationsPanel)void openInlineOperations().catch(error=>notice(error?.message||'AI 작업 상태를 조회하지 못했습니다.'));if(t==='indexing'&&!indexingPanelInstance)void openInlineIndexing().catch(error=>notice(error?.message||'색인 관리 화면을 불러오지 못했습니다.'));if(t==='catalog')void catalog().catch(error=>{if(!closed)notice(error?.message||'카탈로그 상태를 조회하지 못했습니다.');});}
  function openPilotReport(){
   check();if(disposePilotReport)return;
   disposePilotReport=attachReviewToAdminPanel({adminRoot:q('[data-ai-pilot-report]'),isAdminVerified:true,
@@ -405,3 +410,101 @@ export function mountAdminCenter({canManage,getAccessToken,openMembers,openIndex
  return {close,tab};
 }
 
+
+// W20-D2: OWNER-only overview; all writes remain in the existing W19 editor.
+export function mountIdentityOverview({container,api,canManage,openIdentitySplit}){
+ const node=(tag,txt)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=String(txt);return e;};
+ const button=(txt,fn)=>{const b=node('button',txt);b.type='button';b.onclick=fn;return b;};
+ const natural=n=>Number.isSafeInteger(n)&&n>=0;
+ const text=v=>typeof v==='string'&&v.length>0;
+ const reasons={unassigned:'미배정',explicit_unconfirmed:'관리자 지정 미확정',protected_history:'이전 배정 보호',invalid_target:'배정 대상 확인 필요'};
+ let disposed=false,serial=0,controller=null,page=1,albumPage=1,key=null,generation=null,busy=false;
+ const live=()=>!disposed&&container.isConnected&&canManage();
+ const head=node('div');head.className='vr-admin-section-head';const title=node('div');title.append(node('h2','동명이인 관리'),node('p','분리 그룹과 미배정 앨범을 조회하고 기존 분리 편집기로 이동합니다.'));head.append(title,button('새로고침',()=>void load()));
+ const status=node('p');status.setAttribute('role','status');const body=node('div');const workerHost=node('section');workerHost.className='vr-admin-caution';container.replaceChildren(head,status,body,workerHost);
+ const workerPanel=mountIdentityWorkerStatus({container:workerHost,api,canManage:live});
+ function validateGroup(g){
+  if(!g||!text(g.key)||!text(g.name)||!['ready','review_required'].includes(g.state))throw Error('그룹 응답 형식 오류');
+  if(g.state==='ready'&&(![g.total,g.assigned,g.pending].every(natural)||g.total!==g.assigned+g.pending||!Array.isArray(g.identities)||g.identities.some(i=>!text(i.artist_id)||!text(i.qualifier)||!natural(i.albums))||g.identities.reduce((n,i)=>n+i.albums,0)!==g.assigned||!g.reasons||Object.keys(reasons).some(k=>!natural(g.reasons[k]))||Object.keys(reasons).reduce((n,k)=>n+g.reasons[k],0)!==g.pending))throw Error('배정 집계 응답 형식 오류');
+  return g;
+ }
+ function validate(d){
+  if(d?.state!=='W20_ADMIN_OVERVIEW'||!text(d.generation)||!natural(d.group_count)||!natural(d.stale_group_count)||d.page!==page||d.page_size!==20||!Array.isArray(d.groups)||d.groups.length>20)throw Error('동명이인 조회 응답 형식 오류');
+  d.groups.forEach(validateGroup);
+  if(key){const g=validateGroup(d.detail);if(g.key!==key)throw Error('그룹 조회 범위 변경');if(g.state==='ready'&&(g.album_page!==albumPage||g.album_page_size!==50||!Array.isArray(g.albums)||g.albums.length>50||g.albums.some(a=>!text(a.album_id)||!Object.hasOwn(reasons,a.reason))))throw Error('앨범 조회 응답 형식 오류');}
+  return d;
+ }
+ function nav(current,last,go){const n=node('div');n.className='vr-admin-section-head';const prev=button('이전',()=>go(current-1)),next=button('다음',()=>go(current+1));prev.disabled=current<=1;next.disabled=current>=last||current>=10000;n.append(prev,node('span',`${current} / ${last} 페이지`),next);return n;}
+ function metric(host,label,value){const item=node('div');item.append(node('span',label),node('strong',value));host.append(item);}
+ function draw(d){
+  body.replaceChildren();const metrics=node('div');metrics.className='vr-admin-metrics';metric(metrics,'분리 그룹',d.group_count);metric(metrics,'과거 세대 그룹',d.stale_group_count);body.append(metrics);
+  if(d.stale_group_count)body.append(node('p','과거 세대 그룹은 현재 배정 대상에서 제외됩니다.'));
+  if(!d.groups.length)body.append(node('p','현재 페이지에 분리 그룹이 없습니다.'));
+  for(const g of d.groups){
+   const card=node('article');card.className='vr-admin-caution';const h=node('div');h.className='vr-admin-section-head';h.append(node('h3',g.name));
+   if(g.state==='ready')h.append(button('상세 조회',()=>{key=g.key;albumPage=1;void load();}));card.append(h);
+   if(g.state!=='ready')card.append(node('p','신원 상태 확인 필요 · 배정 편집 보류'));
+   else{card.append(node('p',`전체 ${g.total}장 · 확정 ${g.assigned}장 · 확인 필요 ${g.pending}장`));for(const i of g.identities)card.append(node('p',`${i.qualifier} · ${i.albums}장`));}
+   body.append(card);
+  }
+  body.append(nav(page,Math.max(1,Math.ceil(d.group_count/20)),n=>{page=n;key=null;albumPage=1;void load();}));
+  if(!key)return;
+  const g=d.detail,section=node('section');section.className='vr-admin-caution';const h=node('div');h.className='vr-admin-section-head';h.append(node('h3',g.name+' · 배정 관리'),button('상세 닫기',()=>{key=null;albumPage=1;void load();}));section.append(h);
+  if(g.state!=='ready'){section.append(node('p','신원 상태 확인 필요'));body.append(section);return;}
+  const totals=node('div');totals.className='vr-admin-metrics';for(const [k,label] of Object.entries(reasons))metric(totals,label,g.reasons[k]);section.append(totals);
+  const edit=button('앨범 배정 편집',async()=>{if(!live()||busy)return;edit.disabled=true;try{await openIdentitySplit({name:g.name,key:g.key,generation:d.generation,stillCurrent:()=>live()&&!busy&&key===g.key&&generation===d.generation});}catch(e){if(live())status.textContent=e.message||'편집기 진입 실패';}finally{if(live())edit.disabled=false;}});edit.disabled=typeof openIdentitySplit!=='function';section.append(edit);
+  if(!g.albums.length)section.append(node('p','이 페이지에 확인할 앨범이 없습니다.'));
+  for(const a of g.albums){const row=node('div');row.className='vr-admin-section-head';const label=node('div');label.append(node('strong',a.title||a.album_id),node('p',[a.genre,reasons[a.reason]].filter(Boolean).join(' · ')));row.append(label);section.append(row);}
+  section.append(nav(albumPage,Math.max(1,Math.ceil(g.pending/50)),n=>{albumPage=n;void load();}));body.append(section);
+ }
+ async function load(){
+  if(!live())return;const seq=++serial;controller?.abort();const req=new AbortController();controller=req;busy=true;body.replaceChildren();status.textContent='조회 중…';const timer=setTimeout(()=>req.abort(),20000);
+  try{const query=new URLSearchParams({page:String(page)});if(key){query.set('catalog_key',key);query.set('album_page',String(albumPage));}const d=await api('/v2/artist-profiles/identity-overview?'+query,{admin:true,signal:req.signal});if(!live()||seq!==serial)return;validate(d);if(generation&&generation!==d.generation&&key){generation=d.generation;key=null;albumPage=1;page=1;return void load();}generation=d.generation;draw(d);status.textContent='';}
+  catch(e){if(live()&&seq===serial)status.textContent='동명이인 조회 실패: '+(e.name==='AbortError'?'응답 시간 초과':e.message||'연결 확인 필요')+' · 새로고침으로 재조회하세요.';}
+  finally{clearTimeout(timer);if(seq===serial)busy=false;}
+ }
+ void load();return {dispose(){disposed=true;serial++;controller?.abort();workerPanel.dispose();container.replaceChildren();}};
+}
+
+// W20-D3: bridge status and queued controls only; raw evidence stays on NAS host.
+export function mountIdentityWorkerStatus({container,api,canManage}){
+ const node=(t,s)=>{const e=document.createElement(t);if(s!==undefined)e.textContent=String(s);return e;};
+ const btn=(s,fn)=>{const b=node('button',s);b.type='button';b.onclick=fn;return b;};
+ const validHex=(s,n)=>typeof s==='string'&&s.length===n&&/^[0-9a-f]+$/.test(s);
+ const natural=n=>Number.isSafeInteger(n)&&n>=0;
+ let dead=false,seq=0,controller=null,busy=false;
+ const live=()=>!dead&&container.isConnected&&canManage();
+ const head=node('div');head.className='vr-admin-section-head';head.append(node('h3','외부 ID 자동 배정 운영'),btn('규칙 상태 새로고침',()=>void load()));
+ const status=node('p');status.setAttribute('role','status');const content=node('div');container.replaceChildren(head,status,content);
+ function validate(d){
+  if(d?.state!=='W20_ADMIN_WORKER_SNAPSHOT'||!natural(d.generated_at)||typeof d.stale!=='boolean'||!Array.isArray(d.groups)||d.groups.length>32||!Array.isArray(d.recent)||d.recent.length>20||!d.last||![d.last.assigned,d.last.provider_calls].every(x=>x===null||natural(x)))throw Error('예약 상태 응답 오류');
+  for(const g of d.groups){if(!validHex(g.group_ref,64)||!validHex(g.revision,32)||typeof g.key!=='string'||typeof g.paused!=='boolean'||!['ready','paused','hold','unknown'].includes(g.status)||!Array.isArray(g.rules)||g.rules.length>4||![g.pending,g.due,g.deferred].every(x=>x===null||natural(x))||g.rules.some(r=>typeof r.source!=='string'||typeof r.qualifier!=='string'||typeof r.provider_artist_id!=='string'||!natural(r.seed_count)))throw Error('규칙 응답 오류');}
+  return d;
+ }
+ async function requestControl(g,b){
+  if(!live()||busy)return;
+  const action=g.paused?'resume':'pause';
+  if(!window.confirm(action==='pause'?'이 그룹의 외부 ID 자동 배정을 중지 요청할까요?':'기존 승인 규칙의 외부 ID 자동 배정을 재개 요청할까요?'))return;
+  busy=true;b.disabled=true;
+  try{const r=await api('/v2/artist-profiles/identity-worker-control',{admin:true,body:{group_ref:g.group_ref,revision:g.revision,action}});if(!live())return;if(r?.state!=='W20_CONTROL_QUEUED'||!validHex(r.operation_id,32))throw Error('요청 결과 확인 필요');status.textContent='요청 접수 · 다음 예약 실행 시 반영됩니다. 새로고침하여 반영 여부를 확인하세요.';for(const x of content.querySelectorAll('button'))x.disabled=true;}
+  catch(e){if(live())status.textContent='요청 결과 확인 필요: '+(e.message||'상태 새로고침');}
+  finally{busy=false;}
+ }
+ function draw(d){
+  content.replaceChildren();content.append(node('p','최근 예약 상태: '+new Date(d.generated_at*1000).toLocaleString('ko-KR')+' · '+d.last.state+' · 외부 호출 '+(d.last.provider_calls??'미확인')+'회 · 실제 배정 '+(d.last.assigned??'미확인')+'장'));
+  if(d.stale)content.append(node('p','2시간 이상 상태가 갱신되지 않았거나 시각이 불일치합니다. 제어는 차단됩니다.'));
+  if(!d.groups.length)content.append(node('p','등록된 외부 ID 규칙이 없습니다.'));
+  const labels={ready:'실행 가능',paused:'중지',hold:'보류',unknown:'상태 미확인'};
+  for(const g of d.groups){const card=node('article');card.className='vr-admin-caution';card.append(node('h4',g.key+' · '+labels[g.status]));
+   for(const r of g.rules)card.append(node('p',r.qualifier+' · '+r.source+' ID '+r.provider_artist_id+' · 근거 '+r.seed_count+'장'));
+   card.append(node('p',g.pending===null?'대기 집계 없음':`최근 실행 전 미배정 ${g.pending}장 · 처리 가능 ${g.due}장 · 재시도 보류 ${g.deferred}장`));
+   const b=btn(g.paused?'자동 배정 재개 요청':'자동 배정 중지 요청',()=>void requestControl(g,b));b.disabled=d.stale;card.append(b);content.append(card);
+  }
+  const history=node('details');history.append(node('summary','최근 처리 및 제어 이력 (최대 20건)'));
+  if(!d.recent.length)history.append(node('p','기록 없음'));
+  for(const e of d.recent){if(!natural(e.at)||![e.provider_calls,e.assigned].every(x=>x===null||natural(x)))continue;history.append(node('p',new Date(e.at*1000).toLocaleString('ko-KR')+' · '+String(e.state)+' · 호출 '+(e.provider_calls??'미확인')+'회 · 배정 '+(e.assigned??'미확인')+'장'));for(const c of e.controls||[])history.append(node('small','제어: '+String(c.result)));}
+  content.append(history,node('p','중지·재개는 외부 ID 규칙 그룹에만 적용됩니다. 폴더 자동 배정과 기존 배정은 변경하지 않습니다.'));
+ }
+ async function load(){if(!live()||busy)return;const n=++seq;controller?.abort();controller=new AbortController();const signal=controller.signal;content.replaceChildren();status.textContent='규칙 상태 조회 중…';try{const d=validate(await api('/v2/artist-profiles/identity-worker-status',{admin:true,signal}));if(!live()||n!==seq)return;draw(d);status.textContent='';}catch(e){if(live()&&n===seq)status.textContent='규칙 상태 조회 실패 · '+(e.message||'연결 확인 필요');}}
+ void load();return {dispose(){dead=true;seq++;controller?.abort();container.replaceChildren();}};
+}

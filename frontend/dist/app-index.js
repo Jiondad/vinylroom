@@ -178,7 +178,7 @@ function openIdentityEditor(name,target=null){
  if(!W19_UI_ENABLED||!repo.admin||!isApprovedMember())return;
  if(identityEditor&&!identityEditor.canClose())return;
  identityEditor?.dispose();identityEditor=null;
- modal(name+' · '+(target?'독립 프로필 편집':'동명이인 분리'),'<div id="w19-editor-host"></div>');
+ modal(name+' · '+(target&&target.master_artist_id!=='unconfirmed'?'독립 프로필 편집':'동명이인 분리'),'<div id="w19-editor-host"></div>');
  const dialog=$('#dialog'),host=$('#w19-editor-host');
  const allowed=()=>repo.admin&&isApprovedMember()&&dialog.open&&host.isConnected;
  identityEditor=mountIdentityEditor(host,{name,target,request:api,allowed,onSaved:(kind,result)=>{
@@ -573,6 +573,7 @@ async function openAdminCenter(albumToEdit=null){
  const initialTagAlbum=albumToEdit?.id?{id:albumToEdit.id,title:albumToEdit.title,artist:albumToEdit.artist,date:albumToEdit.original_year||albumToEdit.release_year||'',relative_path:albumToEdit.relative_path}:null;
  mountAdminCenter({initialTagAlbum,canManage:()=>repo.admin&&isApprovedMember(),getAccessToken:currentMemberToken,
   openMembers:async()=>openMemberManagement(await currentMemberToken()),
+  openIdentitySplit:async ({name,key,generation,stillCurrent})=>{if(await ensureIdentityMode()!=='ready'||!repo.admin||!isApprovedMember())throw Error('신원 관리 기능 또는 관리자 권한을 확인하세요.');if(!stillCurrent())return;const d=await api('/v2/artist-profiles/identity-overview?'+new URLSearchParams({page:'1',catalog_key:key,album_page:'1'}),{admin:true});if(!stillCurrent()||!repo.admin||!isApprovedMember())return;if(d.state!=='W20_ADMIN_OVERVIEW'||d.generation!==generation||d.detail?.key!==key||d.detail?.name!==name||d.detail?.state!=='ready')throw Error('신원 조회 범위가 변경되었습니다. 새로고침하세요.');if(identityEditor&&!identityEditor.canClose())return;closeAdminCenter();openIdentityEditor(name,{name,catalog_key:key,master_artist_id:'unconfirmed'});},
   openIndexing:async()=>{closeAdminCenter();await indexing();},openPlaybackDiagnostics:()=>{closeAdminCenter();openPlaybackDiagnostics();},api:(path,options)=>api(path,options),letters,toast});
 }
 const syncedAlbumIds=new Set();let catalogSyncObserver=null;
