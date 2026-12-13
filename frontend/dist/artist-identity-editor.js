@@ -42,7 +42,7 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
  function verify(){check(live(),'관리자 권한 또는 편집 화면을 확인하세요.');}
  function locked(){return busy||pending!==null;}
  function lock(on){
-  busy=on;for(const n of root.querySelectorAll('button,input,select,textarea'))n.disabled=on||n.dataset.fixed==='1'||(pending!==null&&n.dataset.retry!=='1');
+  busy=on;for(const n of root.querySelectorAll('button,input,select,textarea'))n.disabled=on||n.dataset.fixed==='1'||(pending!==null&&n.dataset.retry!=='1')||(n.dataset.retry==='1'&&!pending);
  }
  function note(s){if(live())message.textContent=s;}
  async function get(op,params){verify();const r=await request(url(op,params),{admin:true,signal:controller.signal});verify();return r;}
@@ -132,7 +132,7 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
  function drawProfile(p){
   const panel=el('div'),kind=el('select');for(const [v,n] of [['unknown','미확인'],['person','솔로'],['group','그룹']])kind.append(option(v,n));kind.value=p.artist_kind;
   const intro=el('textarea');intro.rows=5;intro.maxLength=20000;intro.value=p.introduction;
-  const save=(action,value)=>{try{void send(url('identity-profile-apply',selector(target)),{operation_id:crypto.randomUUID(),token:p.token,action,value},r=>{state=validateProfile(r,target,true);profileDirty=false;drawProfile(state);onSaved('profile',state);}).catch(e=>note(e.message));}catch(e){note(e.message);}};
+  const save=(action,value)=>{try{if(profileDirty&&!window.confirm('선택한 항목만 저장합니다. 다른 미저장 변경사항은 재조회됩니다. 계속할까요?'))return;void send(url('identity-profile-apply',selector(target)),{operation_id:crypto.randomUUID(),token:p.token,action,value},r=>{state=validateProfile(r,target,true);profileDirty=false;drawProfile(state);onSaved('profile',state);}).catch(e=>note(e.message));}catch(e){note(e.message);}};
   intro.oninput=kind.onchange=()=>{profileDirty=true;};
   panel.append(el('p',p.name+' · '+p.qualifier),label('소개',intro),btn('소개 저장',()=>save('introduction',intro.value)),label('유형',kind),btn('유형 저장',()=>save('artist_kind',kind.value)));
   const file=el('input');file.type='file';file.accept='image/jpeg,image/png,image/webp';file.setAttribute('aria-label','독립 사진 선택');file.onchange=()=>{profileDirty=true;};
