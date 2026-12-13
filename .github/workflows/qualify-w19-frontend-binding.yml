@@ -1,4 +1,4 @@
-name: W19 frontend binding qualification
+name: W19-09 identity editor qualification
 on:
   push:
     branches: [feature/w19-frontend-binding-20261213]
@@ -16,17 +16,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: New binding contracts and syntax
+      - name: New editor contracts and syntax
         run: |
-          for f in app-index artist-identity-navigation navigation-history artist-home artist-gallery artist-gallery-integration artist-image-core; do node --check "dist/$f.js"; done
-          node --test tests/w19-frontend-binding.test.mjs
+          for f in app-index artist-identity-editor artist-home artist-profile-editor; do node --check "dist/$f.js"; done
+          node --test tests/w19-identity-editor.test.mjs
       - name: Build candidate only
         run: |
           node scripts/header-actions-release.mjs
           node scripts/copy-artist-profiles.mjs
-          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const r=fs.readFileSync("out/index.html","utf8").match(/releases\/([^/"]+)\/entry\.js/)[1]; for(const n of ["app-index.js","artist-identity-navigation.js","navigation-history.js","artist-home.js","artist-gallery.js","artist-gallery-integration.js","artist-image-core.js","artist-experience.css"])assert.equal(fs.readFileSync("out/releases/"+r+"/"+n,"utf8"),fs.readFileSync("dist/"+n,"utf8")); console.log("W19 candidate release",r);'
-      - name: Responsive isolated production component fixture
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const r=fs.readFileSync("out/index.html","utf8").match(/releases\/([^/"]+)\/entry\.js/)[1]; for(const n of ["app-index.js","artist-identity-editor.js","artist-profile-editor.js","artist-home.js","artist-experience.css"])assert.equal(fs.readFileSync("out/releases/"+r+"/"+n,"utf8"),fs.readFileSync("dist/"+n,"utf8")); console.log("W19 candidate release",r);'
+      - name: Responsive isolated editor component fixture
         run: |
           npm install --no-save --package-lock=false playwright
           npx playwright install --with-deps chromium
-          node tests/w19-frontend-binding-browser.mjs
+          node tests/w19-identity-editor-browser.mjs
