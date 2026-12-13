@@ -34,6 +34,15 @@ export function validateProfile(p,t,privateRead=false){
  check(p?.state==='W19_PROFILE'&&p.name===t.name&&p.catalog_key===t.catalog_key&&p.master_artist_id===t.master_artist_id&&p.qualifier===t.qualifier&&typeof p.introduction==='string'&&typeof p.photo_available==='boolean'&&['unknown','person','group'].includes(p.artist_kind)&&Array.isArray(p.members)&&Array.isArray(p.related_artists)&&(!privateRead||sha.test(p.token)),'독립 프로필 응답을 확인하세요.');
  return p;
 }
+export function initialSplitAssignments(p,identities,writable){
+ const assigned=Object.fromEntries(p.assignments),assignments={};
+ for(const a of p.albums){
+  if(Object.hasOwn(assigned,a.id)){
+   if(assigned[a.id]===null||identities.some(x=>x.id===assigned[a.id]))assignments[a.id]=assigned[a.id];
+  }else if(writable&&p.identities.length===0)assignments[a.id]=p.legacy_owner;
+ }
+ return assignments;
+}
 export function mountIdentityEditor(host,{name,target=null,request,allowed,onSaved=()=>{}}){
  const root=el('section');root.className='w19-editor';const tabs=el('div');tabs.className='artist-editor-tabs';const content=el('div'),message=el('p');message.setAttribute('role','status');root.append(tabs,content,message);host.replaceChildren(root);
  let disposed=false,busy=false,pending=null,version=0,mode='',state=null,splitDirty=false,profileDirty=false;
@@ -85,12 +94,13 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
  function drawSplit(p){
   const identities=p.identities.map(([id,qualifier])=>({id,qualifier,create:false,fixed:true}));
   if(!identities.length)identities.push({id:p.legacy_owner,qualifier:'',create:false,fixed:true,first:true});
-  const assigned=Object.fromEntries(p.assignments),assignments={};
-  for(const a of p.albums)if(Object.hasOwn(assigned,a.id)&&(assigned[a.id]===null||identities.some(x=>x.id===assigned[a.id])))assignments[a.id]=assigned[a.id];
   const edit=el('div'),heading=el('p','정식 이름은 유지하며, 각 앨범을 명시적으로 배정합니다. 기존 프로필과 음원은 삭제하지 않습니다.');
   const owner=p.candidates.find(c=>c.id===p.legacy_owner);
   const blocked=!p.identities.length&&(!owner||owner.has_introduction||owner.has_photo||owner.relationship_count||owner.kind!=='unknown');
   const writable=p.writable===true&&!blocked;
+  const assignments=initialSplitAssignments(p,identities,writable);
+  if(writable&&!p.identities.length)heading.textContent+=' 최초 분리는 기존 아티스트에 기본 배정됩니다. 분리할 앨범만 변경하세요. 저장 전에는 초안입니다.';
+  const displayQualifier=i=>i.qualifier||(i.first?'기존 아티스트':'구분명 미입력');
   if(blocked)heading.textContent+=' 기존 프로필 소유자 확인이 필요하여 첫 분리 저장은 보류됩니다.';
   function render(){
    edit.replaceChildren(heading);
@@ -99,7 +109,7 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
     const row=el('div');row.className='w19-editor-row';
     const input=el('input');input.value=item.qualifier;input.maxLength=100;input.placeholder='구분명';input.setAttribute('aria-label','구분명 '+item.id);
     if(item.fixed&&!item.first)input.dataset.fixed='1';
-    input.oninput=()=>{item.qualifier=input.value;splitDirty=true;for(const o of edit.querySelectorAll('select[data-w19-album] option'))if(o.value===item.id)o.textContent=item.qualifier||'구분명 미입력';};
+    input.oninput=()=>{item.qualifier=input.value;splitDirty=true;for(const o of edit.querySelectorAll('select[data-w19-album] option'))if(o.value===item.id)o.textContent=displayQualifier(item);counts();};
     row.append(el('small',item.create?'신규 UUID':item.id===p.legacy_owner?'기존 Master 유지':'기존 신원'),input);
     if(!item.fixed)row.append(btn('초안에서 제외',()=>{identities.splice(identities.indexOf(item),1);for(const k of Object.keys(assignments))if(assignments[k]===item.id)delete assignments[k];splitDirty=true;render();}));
     groups.append(row);
@@ -108,17 +118,17 @@ export function mountIdentityEditor(host,{name,target=null,request,allowed,onSav
    const available=p.candidates.filter(c=>!identities.some(i=>i.id===c.id)&&c.kind==='unknown'&&!c.has_introduction&&!c.has_photo&&!c.relationship_count);
    if(available.length){const select=el('select');select.append(option('','기존 Master 선택'),...available.map(c=>option(c.id,c.name+' · '+c.id)));groups.append(select,btn('기존 Master 추가',()=>{if(!select.value||identities.length>=30)return;identities.push({id:select.value,qualifier:'',create:false});splitDirty=true;render();}));}
    const albums=el('fieldset');albums.append(el('legend','앨범별 배정 · '+p.albums.length+'장'));
-   const count=el('p');function counts(){count.textContent=identities.map(i=>(i.qualifier||'구분명 미입력')+' '+Object.values(assignments).filter(v=>v===i.id).length+'장').join(' · ')+' · 미확정 '+Object.values(assignments).filter(v=>v===null).length+'장 · 미선택 '+(p.albums.length-Object.keys(assignments).length)+'장';}albums.append(count);
+   const count=el('p');function counts(){count.textContent=identities.map(i=>displayQualifier(i)+' '+Object.values(assignments).filter(v=>v===i.id).length+'장').join(' · ')+' · 미확정 '+Object.values(assignments).filter(v=>v===null).length+'장 · 미선택 '+(p.albums.length-Object.keys(assignments).length)+'장';}albums.append(count);
    for(const a of p.albums){
     const row=el('div');row.className='w19-editor-row';const title=el('span',a.title||a.id),detail=el('small',[a.genre,a.path].filter(Boolean).join(' · '));title.append(detail);
-    const select=el('select');select.dataset.w19Album=a.id;select.setAttribute('aria-label',(a.title||a.id)+' 배정');select.append(option('','선택 필요'),option('pending','미확정'),...identities.map(i=>option(i.id,i.qualifier||'구분명 미입력')));
+    const select=el('select');select.dataset.w19Album=a.id;select.setAttribute('aria-label',(a.title||a.id)+' 배정');select.append(option('','선택 필요'),option('pending','미확정'),...identities.map(i=>option(i.id,displayQualifier(i))));
     select.value=Object.hasOwn(assignments,a.id)?assignments[a.id]??'pending':'';
     select.onchange=()=>{if(!select.value)delete assignments[a.id];else assignments[a.id]=select.value==='pending'?null:select.value;splitDirty=true;counts();};
     row.append(title,select);albums.append(row);
    }counts();
    const save=btn('분리 저장',()=>{try{
     const body=splitRequest(p,identities,assignments,crypto.randomUUID());
-    if(!window.confirm('현재 앨범 '+p.albums.length+'장의 배정을 저장할까요?'))return;
+    if(!window.confirm('현재 앨범 '+p.albums.length+'장의 배정을 저장할까요?\n'+count.textContent))return;
     void send(url('identity-split-apply',{catalog_key:p.key}),body,r=>{validatePreview(r,name,p.key);splitDirty=false;state=r;drawSplit(r);onSaved('split',r);}).catch(e=>note(e.message));
    }catch(e){note(e.message);}});
    if(!writable)save.dataset.fixed='1';
