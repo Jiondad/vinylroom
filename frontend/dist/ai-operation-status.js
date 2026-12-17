@@ -1,4 +1,5 @@
 // Presentation adapter for the existing /summary contract; no API or storage writes.
+import {catalogLink} from './catalog-links.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
 const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -91,13 +92,22 @@ export function renderUnifiedClassification(data){
  const chart=days.length?`<div class="vr-u-chart" role="img" aria-label="최근 7일 자동 반영 건수">${days.map(x=>{const sum=x.source+x.gemini+x.estimated;return `<div class="vr-u-day"><b>${fmt(sum)}</b><div class="vr-u-column" aria-label="${esc(x.date)} ${fmt(sum)}건"><div style="height:${sum/max*100}%"><i style="flex:${x.source}"></i><i style="flex:${x.gemini}"></i><i style="flex:${x.estimated}"></i></div></div><small>${esc(x.date.slice(5))}</small></div>`;}).join('')}</div><div class="vr-u-legend"><span>출처 기반</span><span>Gemini 연계</span><span>Gemini 추정</span></div>`:'<p class="vr-u-muted">자동 반영 일별 집계 미제공</p>';
  const fieldNames={'current.category':'유형','current.genre':'장르','current.styles':'보조 장르','current.label':'레이블','current.original_year':'원발매년도','current.original_date':'원발매일'};
  const recent=ready&&Array.isArray(u.recent)?u.recent.slice(0,8):null;
- const history=recent?recent.map(x=>`<tr><td><strong>${esc(x.artist||'—')}</strong><small>${esc(x.title||'—')}</small></td><td>${esc(({source:'출처 기반',gemini:'Gemini 연계',estimated:'Gemini 추정'})[x.group]||'미구분')}</td><td>${esc(Array.isArray(x.fields)?x.fields.map(k=>fieldNames[k]||k).join(' · '):'—')}</td></tr>`).join(''):'';
+ const valueText=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'&&x.trim()).join(', '):typeof v==='string'?v.trim():Number.isSafeInteger(v)?String(v):'';
+ const history=recent?recent.map(x=>{
+   if(!x||typeof x!=='object')return '';
+   const fields=Array.isArray(x.fields)?x.fields.filter(k=>typeof k==='string'):[];
+   const values=object(x.applied_values);
+   const fieldText=fields.map(k=>Object.hasOwn(fieldNames,k)?fieldNames[k]:k).join(' · ')||'—';
+   const appliedText=fields.map(k=>Object.hasOwn(values,k)?valueText(values[k])||'—':'—').join(' · ')||'—';
+   const title=x.title||'—';
+   return `<tr><td><strong>${esc(x.artist||'—')}</strong><small>${x.title&&x.album_available!==false?catalogLink('album',x.album_id,title):esc(title)}</small></td><td>${esc(({source:'출처 기반',gemini:'Gemini 연계',estimated:'Gemini 추정'})[x.group]||'미구분')}</td><td>${esc(fieldText)}</td><td>${esc(appliedText)}</td></tr>`;
+ }).join(''):'';
  const settings=ready?`<p>Gemini 오늘 호출 ${fmt(u.today_calls)} / ${fmt(u.daily_requests)} · 누적 결과 미확정 ${fmt(u.unknown_calls)} · ${esc(budget)}</p><p>최근 실행 상태: ${esc(u.route_status?.state||'미확인')} · ${esc(u.route_status?.reason||'—')}</p>`:'<p>통합 운영 API가 연결되지 않았습니다.</p>';
  return `<section class="vr-unified-dashboard"><div class="vr-u-heading"><div><span class="vr-u-kicker">VINYL ROOM / AUTOMATION</span><h3>자동 분류 운영</h3><p>관리자 승인 없이 실제 Catalog에 반영된 기록</p></div><div class="vr-u-status"><b>${esc(flags)}</b><small>Confidence ${ready?fmt(u.confidence):'—'} · ${esc(gate)}</small></div></div>
  ${ready?'':'<p class="vr-u-alert" role="status">통합 집계 미연결 · 수치는 서버에서 제공된 경우에만 표시합니다.</p>'}
  <div class="vr-u-metrics">${metric('전체 활성 앨범',total,'Catalog 기준')}${metric('오늘 자동 반영',ready?u.today_albums:null,'중복 제외 앨범')}${metric('누적 자동 반영',ready?u.automatic_albums:null,'역대 중복 제외 앨범')}${metric('누적 반영 기록',ready?u.automatic_operations:null,'자동 적용 감사 원장')}</div>
  <div class="vr-u-columns"><section><h4>정보 등록률</h4>${coverageRows}<small class="vr-u-muted">정보 존재율 · 검증 완료율 아님</small></section><section><h4>최근 7일 자동 반영</h4>${chart}<div class="vr-u-breakdown"><span>출처 기반 <b>${ready?fmt(b.source):'—'}</b></span><span>Gemini 연계 <b>${ready?fmt(b.gemini):'—'}</b></span><span>Gemini 추정 <b>${ready?fmt(b.estimated):'—'}</b></span></div><small class="vr-u-muted">누적 감사 건수 · 추정은 외부 검증 아님</small></section></div>
  ${renderRollingOperations(data)}
- <section class="vr-u-history"><h4>최근 자동 반영</h4>${history?'<div class="table-wrap"><table><thead><tr><th>앨범</th><th>처리 방식</th><th>반영 항목</th></tr></thead><tbody>'+history+'</tbody></table></div>':'<p class="vr-u-muted">'+(recent?'반영 기록 없음':'반영 기록 미제공')+'</p>'}</section>
+ <section class="vr-u-history vr-u-recent"><h4>최근 자동 반영</h4>${history?'<div class="table-wrap"><table><thead><tr><th>앨범</th><th>처리 방식</th><th>반영 항목</th><th>반영 내용</th></tr></thead><tbody>'+history+'</tbody></table></div>':'<p class="vr-u-muted">'+(recent?'반영 기록 없음':'반영 기록 미제공')+'</p>'}</section>
  <details data-vr-summary-detail="unified-ops"><summary>운영 상세 · 호출 한도 · 장애 및 기존 집계</summary>${settings}${renderAutofillProgress(data)}${renderAiOperationStatus(data)}</details><div class="vr-u-footnote">실제 자동 적용 감사 기록의 이력 집계 · 복구된 과거 작업도 이력에 포함 · 관리자 수동 반영 제외</div></section>`;
 }

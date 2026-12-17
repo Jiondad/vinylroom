@@ -393,6 +393,10 @@ body .vinyl-admin-page.vr-tag-editor-active .vr-admin-inner{padding-top:0}
 #vinyl-admin-center .vr-u-history table{width:100%;border-collapse:collapse;font-size:13px;color:var(--u-text);table-layout:fixed}
 #vinyl-admin-center .vr-u-history th:first-child{width:48%}
 #vinyl-admin-center .vr-u-history th:nth-child(2){width:22%}
+#vinyl-admin-center .vr-u-recent th:first-child{width:38%}
+#vinyl-admin-center .vr-u-recent th:nth-child(2){width:19%}
+#vinyl-admin-center .vr-u-recent th:nth-child(3){width:19%}
+#vinyl-admin-center .vr-u-recent .catalog-link{display:inline;background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 #vinyl-admin-center .vr-u-history td,#vinyl-admin-center .vr-u-history th{padding:8px 6px;border-bottom:1px solid var(--u-line);text-align:left;background:transparent;color:var(--u-text);font-weight:400;overflow-wrap:anywhere;vertical-align:top}
 #vinyl-admin-center .vr-u-history th{background:#faf7f0;font-size:12px;color:#625b50}
 #vinyl-admin-center .vr-u-history td strong,#vinyl-admin-center .vr-u-history td small{display:block;font-weight:400;overflow-wrap:anywhere;line-height:1.5}
