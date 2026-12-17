@@ -13,7 +13,14 @@ export function bindPlaybackIndicator(audio,host){
  update();
 }
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const describeTrack=(album,index)=>({album_id:album.id,album_title:album.title,artist:album.artist,title:album.tracks[index].title||album.tracks[index].filename||'제목 없음',filename:album.tracks[index].filename||'',disc:String(album.tracks[index].disc||1),index});
+function explicitTrackNumber(value,disc){
+ const text=String(value??'').trim();
+ const compound=text.match(/^(\d{1,2})-(\d{1,4})$/);
+ if(compound)return Number(compound[1])>0&&Number(compound[1])===Number(disc)&&Number(compound[2])>0?Number(compound[2]):null;
+ const number=text.match(/^(\d{1,4})(?:\s*\/\s*\d+)?$/);
+ return number&&Number(number[1])>0?Number(number[1]):null;
+}
+export const describeTrack=(album,index)=>({album_id:album.id,album_title:album.title,artist:album.artist,title:album.tracks[index].title||album.tracks[index].filename||'제목 없음',filename:album.tracks[index].filename||'',disc:String(album.tracks[index].disc||1),number:album.tracks[index].number??null,index});
 export function matchTrack(album,item){
  const rows=album.tracks||[];
  const disc=v=>String(v||1).split('/')[0].replace(/^0+(?=\d)/,'');
@@ -21,10 +28,19 @@ export function matchTrack(album,item){
  const indexed=rows.map((t,i)=>({t,i}));
  const files=item.filename?indexed.filter(({t})=>t.filename===item.filename&&disc(t.disc)===disc(item.disc)):[];
  if(files.length===1)return files[0].i;
- // Public album responses omit filenames. Reconnect only an unambiguous title,
+ // Public album responses omit filenames. Reconnect only an unambiguous identity,
  // never the old array position, which can point to another song after a scan.
  const matches=title(item.title)?indexed.filter(({t})=>title(t.title)===title(item.title)):[];
  const sameDisc=matches.filter(({t})=>disc(t.disc)===disc(item.disc));
+ if(sameDisc.length>1){
+  const number=explicitTrackNumber(item.number,disc(item.disc));
+  if(number!==null){
+   const numbered=sameDisc.filter(({t})=>explicitTrackNumber(t.number,disc(t.disc))===number);
+   if(numbered.length===1)return numbered[0].i;
+  }
+  // Legacy queues without a real track number and conflicting numbers stay blocked.
+  throw Error('이 곡의 파일이나 색인이 변경됐습니다. 앨범에서 다시 추가해 주세요.');
+ }
  if(sameDisc.length===1)return sameDisc[0].i;
  if(matches.length===1)return matches[0].i;
  throw Error('이 곡의 파일이나 색인이 변경됐습니다. 앨범에서 다시 추가해 주세요.');
